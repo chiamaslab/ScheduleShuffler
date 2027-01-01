@@ -1,0 +1,81 @@
+<img src="docs/icon.svg" width="88" align="right" alt="Two calendar cards with shuffle arrows">
+
+# ScheduleShuffler
+
+[**Open the calendar**](https://chiamaslab.github.io/ScheduleShuffler/) · [Provider request form](https://chiamaslab.github.io/ScheduleShuffler/request.html) · [Solver review and benchmarks](REVIEW.md)
+
+I wrote the first version around 2009 to schedule GI fellows for call. Later I used it in private practice. Each shift was a card with a provider’s name on it. On a bad run, I’d start several copies on my Mac and hope one of them shuffled the deck into a working calendar.
+
+This version keeps the cards. It counts them from your calendar, fills the hardest shifts first, and checks every assignment before you can export.
+
+[![Example quarter with a locked New Year's weekend, individual night calls and provider card counts](docs/preview.png)](https://chiamaslab.github.io/ScheduleShuffler/)
+
+## Build a schedule
+
+1. Choose **File → New schedule**. Pick the first and last call nights, a shift pattern and the minimum rest. Enter one provider name per line. The opening calendar uses fictional names and dates.
+2. Open **Shift rules** to adjust the pattern. A start day and a length define one card. For instance, a three-night card starting Friday belongs to one provider through Sunday. You can schedule a second service in parallel with a different shift type.
+3. Under **Providers**, enter exact counts where necessary. A zero excludes someone from that shift type. Blank cells share the remaining cards as evenly as possible. The solver decides who gets the extra cards, subject to availability and spacing.
+4. Click a shift or drag a provider onto it to lock the whole card. Click again to remove the lock. Locks count toward the provider’s quota. Select a provider in the sidebar to highlight all their shifts.
+5. Add **Time off** and click **Shuffle**. The app also shuffles automatically after a change invalidates a schedule. **Undo** steps back through up to 20 changes in the current page.
+6. Click the month name to jump between months. The counts cover the entire period. Check the coverage line, particularly any nights without configured shifts.
+7. Use **File → Save project** to keep an editable JSON file. Use **Export** for a schedule CSV, an all-day iCalendar file or a printout of the displayed month. CSV and iCalendar include the whole period, with one row or event per card.
+
+### Patterns and spacing
+
+| Pattern | Cards |
+| --- | --- |
+| Nightly + weekends | Individual Monday–Thursday nights and one Friday–Sunday block |
+| Fellowship | Individual Sunday–Thursday nights and a Friday–Saturday pair. Weekend starts must be at least 21 days apart. |
+| Split week | One Monday–Thursday block and one Friday–Sunday block |
+| Full week | One Monday–Sunday block |
+| Single nights | Seven separate cards per week |
+
+**Minimum nights off** counts whole nights after the last call night. If call ends Sunday and the minimum is two, Wednesday is the earliest next call. **Repeat after** adds a minimum distance in days between starts of cards of the same type. For two intervening weekends, enter 21 days on the weekend type.
+
+**Maximize time between shifts** tries to make the shortest break in the whole schedule as long as possible. The solver keeps all hard rules in effect. If it finds a valid schedule but runs out of time while improving it, the app reports that the spacing might still improve.
+
+## Collect time off
+
+In the hosted app, select **Time off → Copy link**. The link contains only the period dates. Providers use it to prepare their own requests and send you the generated text or CSV. **Draft email** opens their mail application with a blank recipient. The coordinator imports the responses. There is no shared inbox or account system.
+
+Paste one request per line, using inclusive dates. For example, these lines work in an email.
+
+```text
+Maya Patel: 2027-02-01 to 2027-02-05
+James Chen: 2027-02-16
+```
+
+You can also import CSV or tab-separated rows. Quote names containing commas.
+
+```csv
+provider,start,end
+Maya Patel,2027-02-01,2027-02-05
+James Chen,2027-02-16,
+```
+
+With a provider selected, a date or a range such as `2027-02-01 to 2027-02-05` works by itself. The importer flags unknown names and malformed rows. One unavailable night excludes a provider from the entire overlapping block.
+
+## Data and limits
+
+- The app runs in the browser. Its code makes no requests to upload schedules or time off. The tab uses session storage where available. Save an editable project before closing it. Project files contain names, requests and assignments in plain text. Keep them private and leave patient information out.
+- Dates represent **call nights**. A block crossing the start or end is clipped to the selected period and counts once. Review handoffs, exact hours, availability on the following morning, and rest across schedule boundaries separately. A schedule covers the shifts you defined. Custom patterns may intentionally leave some dates open.
+- Limits are 40 providers, 16 shift types, 730 nights, 1,200 cards and 5,000 time-off ranges. One type can have multiple weekly starts and a block length of one to seven nights.
+- The browser project format is separate from the historical Python and YAML files. The original files contained personal scheduling data and remain outside this repository.
+
+## Run locally
+
+With Python 3 installed, run this command from the repository root.
+
+```sh
+python3 -m http.server 8765 --bind 127.0.0.1 --directory docs
+```
+
+Open [localhost:8765](http://127.0.0.1:8765/). A localhost request link works only on the same machine. Use the hosted calendar to generate links for other people.
+
+Run the tests with Node.js 22 or later.
+
+```sh
+node --test
+```
+
+There are no package dependencies or build steps. GitHub Pages serves `docs/` from `main`.

@@ -1,0 +1,14 @@
+# Publish only the new application, tests and documentation. Legacy scripts,
+# staff rosters, requests and reports in this working directory stay local.
+/*
+!/.gitignore
+!/README.md
+!/REVIEW.md
+!/package.json
+!/docs/
+!/tests/
+.DS_Store
+*.csv
+*.ics
+*.json
+!/package.json

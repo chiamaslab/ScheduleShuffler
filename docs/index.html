@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#00695f">
+  <meta name="description" content="Build on-call schedules in your browser. Set shift blocks, time off, provider quotas and locked assignments.">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>ScheduleShuffler · On-call calendar</title>
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <header><div class="bar wrap">
+    <div class="brand"><img src="icon.svg" alt="" width="37" height="37">ScheduleShuffler</div>
+    <nav aria-label="Schedule">
+      <button data-action="calendar" aria-current="page"><i data-icon="calendar"></i>Calendar</button>
+      <button data-action="setup"><i data-icon="sliders"></i>Shift rules</button>
+      <button data-action="providers"><i data-icon="people"></i>Providers</button>
+      <button data-action="requests"><i data-icon="off"></i>Time off <span id="offCount"></span></button>
+    </nav>
+    <div class="row files">
+      <details><summary class="btn plain"><i data-icon="folder"></i>File<i data-icon="down"></i></summary>
+        <div class="menu">
+          <button data-action="new"><i data-icon="plus"></i>New schedule</button>
+          <button data-action="open"><i data-icon="folder"></i>Open project…</button>
+          <button data-action="save"><i data-icon="download"></i>Save project (.json)</button>
+          <hr>
+          <button data-action="sample"><i data-icon="layers"></i>Load example</button>
+          <button data-action="help"><i data-icon="help"></i>How it works</button>
+        </div>
+      </details>
+      <details><summary class="btn"><i data-icon="download"></i>Export<i data-icon="down"></i></summary>
+        <div class="menu">
+          <button data-action="csv"><i data-icon="grid"></i>Schedule CSV</button>
+          <button data-action="ics"><i data-icon="calendar"></i>Calendar (.ics)</button>
+          <button data-action="print"><i data-icon="print"></i>Print this month</button>
+        </div>
+      </details>
+    </div>
+  </div></header>
+  <main class="wrap">
+    <div class="toolbar">
+      <div class="row month">
+        <div class="jump">
+          <h1 id="heading"></h1>
+          <select id="jump" aria-label="Jump to month" title="Jump to month"></select>
+        </div>
+        <div class="row controls">
+          <button class="square btn" data-action="prev" aria-label="Previous month"><i data-icon="left"></i></button>
+          <button class="square btn" data-action="next" aria-label="Next month"><i data-icon="right"></i></button>
+        </div>
+        <button class="demo" data-action="new" title="Start a new schedule" hidden id="demo">Example <span>· New schedule</span></button>
+      </div>
+      <div class="row actions">
+        <button class="btn" data-action="setup" id="period"></button>
+        <button class="btn square" data-action="undo" aria-label="Undo last change" title="Undo last change"><i data-icon="undo"></i></button>
+        <button class="btn primary" data-action="shuffle" id="shuffle"></button>
+      </div>
+    </div>
+    <noscript>Enable JavaScript to run the scheduler locally in this browser.</noscript>
+    <div id="notice" role="alert"></div>
+    <div class="layout">
+      <section aria-label="Call calendar" class="panel schedule">
+        <div id="grid"></div>
+        <div id="coverage" role="status"></div>
+      </section>
+      <aside>
+        <section class="panel" id="roster" aria-label="Provider assignments"></section>
+        <section class="panel" id="deck" aria-label="Shift deck"></section>
+      </aside>
+    </div>
+    <footer>
+      <span class="row"><i data-icon="shield"></i><span id="privacy">Stored in this tab only. Save a project to keep it.</span></span>
+      <button data-action="help"><i data-icon="help"></i>How it works</button>
+    </footer>
+  </main>
+  <dialog id="modal" aria-labelledby="title"></dialog>
+  <input type="file" id="project" accept=".json,application/json" hidden>
+  <div id="toast" role="status"></div>
+</body>
+</html>

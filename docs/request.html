@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>Request time off · ScheduleShuffler</title>
+  <link rel="icon" href="./icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="./style.css">
+  <link rel="stylesheet" href="./request.css">
+  <script type="module" src="./request.js"></script>
+</head>
+<body>
+  <main class="request-page">
+    <a href="./" class="row request-brand">
+      <img width="36" height="36" src="./icon.svg" alt="">
+      ScheduleShuffler
+    </a>
+    <section class="request-panel" aria-labelledby="title">
+      <h1 id="title">Request time off</h1>
+      <p id="period"></p>
+      <p class="muted">Choose the call nights you need off. For a range, include both the first and last night.</p>
+      <noscript>Enable JavaScript to prepare your request in this browser.</noscript>
+      <form id="request-form" autocomplete="off">
+        <fieldset id="entry" disabled>
+          <label for="provider">Your name on the schedule</label>
+          <input id="provider" type="text" maxlength="60" required>
+          <div class="request-dates">
+            <label>First night
+              <input id="first" type="date" required>
+            </label>
+            <label>Last night <span class="muted">(optional)</span>
+              <input id="last" type="date">
+            </label>
+          </div>
+          <div class="row">
+            <button class="btn primary" type="submit">Add dates</button>
+            <button class="btn" type="button" id="clear-dates" hidden>Clear dates</button>
+          </div>
+        </fieldset>
+      </form>
+      <p id="error" role="alert"></p>
+      <div id="requests" hidden>
+        <ul id="ranges" aria-label="Requested nights"></ul>
+        <h2><label for="preview">Share with your coordinator</label></h2>
+        <textarea id="preview" rows="3" readonly spellcheck="false"></textarea>
+        <div class="row request-actions">
+          <button id="copy" class="btn primary" type="button">Copy text</button>
+          <button id="download" class="btn" type="button">Download CSV</button>
+          <button id="email" class="btn" type="button">Draft email</button>
+        </div>
+      </div>
+      <p id="status" role="status"></p>
+      <p class="muted request-privacy">This page keeps your request in memory only. Send the text or CSV to your coordinator before leaving. You choose the recipient and send any email yourself.</p>
+    </section>
+  </main>
+</body>
+</html>
