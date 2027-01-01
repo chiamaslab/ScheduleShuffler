@@ -1,6 +1,7 @@
 import {buildCards, validate, sample, mixedSample, deck, audit, presets, date, day, days, weekday, conflict, overlaps, pairKey, searchBudget} from './model.js';
 import {parseRequests, scheduleCSV, scheduleICS} from './exchange.js';
 import {icon} from './icons.js';
+import {reviewRepairs} from './repair-view.js';
 
 const $ = selector => document.querySelector(selector);
 const all = selector => Array.from(document.querySelectorAll(selector));
@@ -32,7 +33,11 @@ function toast(text) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(()=>$('#toast').textContent='',4500);
 }
-function problem(message='') { $('#notice').textContent=message; }
+function problem(message='',suggest=false) {
+  const notice=$('#notice');
+  notice.textContent=message;
+  if (suggest) notice.insertAdjacentHTML('beforeend',btn('suggest','Suggest changes','sliders'));
+}
 function remember() {
   history.push(plan);
   if (history.length>20) history.shift();
@@ -73,7 +78,7 @@ function shuffle(example=false) {
   if (job) { stopJob(); render(); toast('Search canceled.'); return; }
   problem();
   const invalid = totals.find(t=>t.error);
-  if (invalid) return problem(invalid.error);
+  if (invalid) return problem(invalid.error,true);
   const {seconds,watchdogMs} = searchBudget(plan);
   const worker = new Worker(new URL('./worker.js',import.meta.url),{type:'module'});
   const timer = setTimeout(()=>finish({
@@ -97,7 +102,7 @@ function shuffle(example=false) {
       const retry = seconds < 300 ? 'Try a longer search in Shift rules or shuffle again.' : 'Try another shuffle or review your rules.';
       problem(`Search timed out after ${plural(seconds,'second')} without finding a complete schedule. ${retry}`);
     } else {
-      problem((result.status==='infeasible'?'No solution. ':'')+result.message);
+      problem((result.status==='infeasible'?'No solution. ':'')+result.message,result.status==='infeasible');
     }
     render();
   }
@@ -194,7 +199,8 @@ function render() {
     `<div class="metric sum">${icon('layers')}<span>Total cards</span><b>${cards.length}</b></div>
       <hr><button data-action="setup" class="link rule">${icon('sliders')}${plural(plan.minRest,'night')} off required${plan.maximize?' · Maximize':''}</button>
       <button data-action="blocks" class="link rule">${icon('layers')}Custom blocks (${plan.blocks?.length||0})</button>
-      <button data-action="exceptions" class="link rule">${icon('lock')}Lock exceptions (${waived})</button>`;
+      <button data-action="exceptions" class="link rule">${icon('lock')}Lock exceptions (${waived})</button>
+      ${!job && !filled ? `<button data-action="suggest" class="link rule">${icon('sliders')}Suggest changes</button>` : ''}`;
 }
 
 function dialog(title,body,save='',action=null,wide=false) {
@@ -700,6 +706,8 @@ function help() {
     <p>Changes that invalidate a schedule trigger a new shuffle. The solver checks every card against time off, locks, quotas, and spacing. With Maximize on it tries to make the shortest break as long as possible.</p>
     <p>This project allows up to ${plural(searchBudget(plan).seconds,'second')} per shuffle. Set 1–300 seconds in Shift rules. The default is 5 seconds. You can cancel a search at any time. If time runs out, another shuffle may still find a schedule.</p>
     <p>Only configured shifts are covered. Check handoffs at both ends of the period, particularly partial blocks. This planner works in call nights, without clock times.</p>
+    <h3>Review a conflict</h3>
+    <p>Choose Suggest changes on a draft or after a failed shuffle. Compare options, then check the individual changes you want. A partial selection is checked again before you apply it. Undo restores the original project. File → Conflict example lets you try it.</p>
     <h3>Keep a copy</h3>
     <p>The schedule stays in this tab. File → Save project includes all requests and locks. Exports include assignments only. Keep downloaded files private and avoid patient information.</p>
     ${btn('new','New schedule','plus')}</div>`);
@@ -727,6 +735,13 @@ document.addEventListener('click',event=>{
         }
         return requestsDialog(iso);
       case 'shuffle': return shuffle();
+      case 'suggest':
+        if (!job) return reviewRepairs({plan,cards,dialog,modal,esc,period,plural,apply:next=>{
+          setPlan(next);
+          if (Object.keys(next.assignments).length) toast('Schedule verified and applied. Undo restores the previous project.');
+          else problem('Selected changes saved to the draft. More changes may be needed.',true);
+        }});
+        return;
       case 'prev': return stepMonth(-1);
       case 'next': return stepMonth(1);
       case 'filter': filter=filter===id?'':id;return render();
@@ -742,6 +757,13 @@ document.addEventListener('click',event=>{
       case 'sample': case 'mixed-sample':
         if (confirm('Replace the current schedule with the example?')) setPlan(action==='sample'?sample():mixedSample(),{reset:true,solve:true});
         return;
+      case 'repair-sample': {
+        if (!confirm('Replace the current schedule with a fictional example that has conflicting locks?')) return;
+        const example=sample();
+        example.locks['night_2027-01-04']='p0';
+        example.locks['night_2027-01-20']='p1';
+        return setPlan(example,{reset:true,solve:true});
+      }
       case 'help': return help();
       case 'open': return $('#project').click();
       case 'save': return download(JSON.stringify(plan,null,2),'json','application/json');

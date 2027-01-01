@@ -1,0 +1,181 @@
+import {changedPlan} from './repair-plan.js'
+import {audit,searchBudget,day} from './model.js'
+import {icon} from './icons.js'
+
+const titles = {
+  locks:'Release locks', quotas:'Adjust quotas', staff:'Add relief staff', combined:'Release locks and adjust quotas'
+}
+const proof = {
+  locks:'Fewest lock releases with quotas fixed',
+  quotas:'Fewest quota edits with locks fixed',
+  staff:'Minimum additional staff with locks fixed'
+}
+
+// The live project is read-only until Apply. Each revision checks the exact
+// selection in a fresh worker, discarding late answers from older selections.
+export function reviewRepairs({plan,cards,dialog,modal,esc,period,plural,apply}) {
+  const $=s=>modal.querySelector(s)
+  const budget=searchBudget(plan)
+  const owner=id=>plan.providers.find(p=>p.id===id)
+  const byCard=new Map(cards.map(c=>[c.id,c]))
+  let worker,timer,ready
+  function stop() {
+    clearTimeout(timer)
+    worker?.terminate()
+    worker=null
+  }
+  modal.addEventListener('close',stop,{once:true})
+  function run(input,checkOnly,done) {
+    stop()
+    const task=new Worker(new URL('./repair-worker.js',import.meta.url),{type:'module'})
+    worker=task
+    function finish(result) {
+      if (!modal.open || worker!==task) return
+      stop()
+      try {done(result)}
+      catch (e) { $('.dialog-error').textContent=e.message }
+    }
+    task.onmessage=event=>finish(event.data)
+    task.onerror=()=>finish({status:'error',message:'Could not load the repair search. Reload the page and try again.'})
+    timer=setTimeout(()=>finish({status:'timeout'}),budget.watchdogMs)
+    task.postMessage({plan:input,checkOnly})
+  }
+  const dismiss='<button type="button" class="btn" data-action="close">Cancel</button>'
+  dialog('Suggest changes',`<p role="status">Checking locks, quotas and staffing for up to ${plural(budget.seconds,'second')}…</p>
+    <p class="muted">Your calendar, time off and spacing rules stay fixed.</p>${dismiss}`)
+  run(plan,false,result=>{
+    if (result.status==='suggestions') return show(result)
+    if (result.status==='solved') {
+      const next={...plan,assignments:result.assignments}
+      audit(plan,cards,next.assignments)
+      return dialog('No changes needed','<p>All shifts can be assigned with the current settings.</p>',
+        'Use this schedule',()=>apply(next))
+    }
+    const text=result.status==='timeout'
+      ? 'The original search timed out. A solution may still exist. Try a longer search in Shift rules.'
+      : result.message || 'No verified option was found within this search. Review the locked shifts and provider counts, or increase the time limit in Shift rules.'
+    dialog('Suggest changes',`<p>${esc(text)}</p>${dismiss}`)
+  })
+  function describe(c) {
+    if (c.kind==='provider') return [`Add ${c.name}`,'Placeholder · confirm availability before using this schedule.']
+    if (c.kind==='quota') {
+      const p=owner(c.provider)
+      const name=plan.types.find(t=>t.id===c.type).name
+      const from=p.quotas[c.type]
+      const warning=from===0?' · Confirm eligibility for this shift type.':''
+      return [p.name+' · '+name,`Cards  ${from??'Automatic'} → ${c.value??'Automatic'}${warning}`]
+    }
+    const card=byCard.get(c.card)
+    return ['Release '+owner(plan.locks[c.card]).name+' · '+card.label, period(card)]
+  }
+  function show({reason,options}) {
+    const names=options.map((o,i)=>{
+      const title=o.balanced ? (o.scope==='staff'?'Relief staff and automatic quotas':'Use automatic quotas') : titles[o.scope]
+      const dates=o.scope==='locks' ? ' · '+o.changes.map(c=>byCard.get(c.card).start).join(', ') : ''
+      return `${i+1}. ${title} · ${plural(o.changes.length,'change')}${dates}`
+    })
+    dialog('Suggested changes',`<p class="repair-reason">${esc(reason)}</p>
+      <label ${options.length===1?'hidden':''}>Compare verified options
+       <select id="repair-option">${names.map((name,i)=>`<option value="${i}">${esc(name)}</option>`).join('')}</select></label>
+      <div class="between"><h3 id="repair-heading"></h3><button type="button" class="link" id="toggle-changes"></button></div>
+      <div id="repair-edits"></div>
+      <div id="repair-result" role="status"></div>
+      <p class="muted">Coverage, time off and spacing rules stay fixed. Only checked edits will be applied. Undo restores the previous project.</p>`,
+      'Apply changes',()=>{
+        if (!ready) return
+        if (!Object.keys(ready.assignments).length &&
+          !confirm('This selection has no verified schedule. Save just these edits as an unassigned draft?')) return
+        apply(ready)
+      },true)
+    const choose=$('#repair-option'), list=$('#repair-edits'), status=$('#repair-result')
+    const submit=$('button[type=submit]'), toggle=$('#toggle-changes')
+    const fields=()=>Array.from(list.querySelectorAll('input'))
+    const option=()=>options[Number(choose.value)]
+    function draw() {
+      const o=option()
+      list.innerHTML=o.changes.map(c=>{
+        const [what,detail]=describe(c)
+        return `<label class="switch"><input type="checkbox" checked><span>${esc(what)}<br><small>${esc(detail)}<span class="replacement"></span></small></span></label>`
+      }).join('')
+      update()
+    }
+    function update() {
+      stop()
+      ready=null
+      submit.disabled=true
+      submit.textContent='Apply changes'
+      $('.dialog-error').textContent=''
+      const o=option(), checks=fields()
+      const changes=o.changes.filter((c,i)=>checks[i].checked)
+      const all=changes.length===checks.length
+      toggle.textContent=all?'Clear all':'Select all'
+      const replacements=list.querySelectorAll('.replacement')
+      for (const el of replacements) el.textContent=''
+      $('#repair-heading').textContent=!all ? `${changes.length} of ${checks.length} changes selected` :
+        o.proven ? proof[o.scope]+(o.scope==='staff' && changes.some(c=>c.kind==='quota')?' · fewest quota edits at this staffing level':'') :
+        o.balanced ? 'Automatic allocation · minimum unproven' : 'Verified option · minimum unproven'
+      status.className=''
+      if (!changes.length) {
+        status.textContent='Choose at least one change to check a new schedule.'
+        return
+      }
+      const next=changedPlan(plan,changes)
+      const removed=(plan.exceptions?.length||0)-(next.exceptions?.length||0)
+      const effects=removed?`<p>Releasing these locks also removes ${plural(removed,'linked exception')}.</p>`:''
+      function preview(result) {
+        if (result.status==='error') {
+          status.textContent=result.message
+          return
+        }
+        if (result.status==='solved') {
+          const assignments=result.assignments
+          const gap=audit(next,cards,assignments)
+          o.changes.forEach((c,i)=>{
+            if (!checks[i].checked || c.kind!=='unlock') return
+            const p=next.providers.find(p=>p.id===assignments[c.card])
+            replacements[i].textContent=' · Covered by '+p.name
+          })
+          const workload=next.providers.map(p=>{
+            const mine=cards.filter(c=>assignments[c.id]===p.id)
+            return {name:p.name,count:mine.length,nights:mine.reduce((sum,c)=>sum+day(c.end)-day(c.start)+1,0)}
+          })
+          const low=Math.min(...workload.map(p=>p.count)), high=Math.max(...workload.map(p=>p.count))
+          const waivers=next.exceptions?.length||0
+          status.className='verified'
+          const coverage=cards.length===1?'1 card covered':`All ${cards.length} cards covered`
+          const loads=low===high?plural(low,'card'):`${low}–${high} cards`
+          status.innerHTML=`<strong class="row">${icon('complete')}${coverage}</strong>
+            <p>${loads} per provider${gap===null?'':' · '+plural(gap,'night')+' off at minimum'+(waivers?' outside exceptions':'')}</p>
+            ${effects}
+            <details><summary>Preview provider totals</summary>
+              <table><thead><tr><th>Provider</th><th>Cards</th><th>Nights</th></tr></thead>
+              <tbody>${workload.map(w=>`<tr><td>${esc(w.name)}</td><td>${w.count}</td><td>${w.nights}</td></tr>`).join('')}</tbody></table>
+            </details>${next.maximize?'<p>Shuffle after applying to optimize spacing.</p>':''}`
+          ready={...next,assignments}
+          submit.textContent='Apply & schedule'
+        } else {
+          const msg=result.status==='timeout'?'The selection timed out. It may still work.':result.message
+          status.className='unverified'
+          status.innerHTML=`<strong>Selection has no verified schedule</strong><p>${esc(msg)}</p>${effects}
+            <p>Change your selection or save the checked edits to a draft.</p>`
+          submit.textContent='Save edits to draft'
+          ready=next
+        }
+        submit.disabled=false
+      }
+      if (all) preview({status:'solved',assignments:o.assignments})
+      else {
+        status.textContent='Checking selected changes…'
+        run(next,true,preview)
+      }
+    }
+    list.onchange=update
+    choose.onchange=draw
+    toggle.onclick=()=>{
+      const checks=fields(), all=checks.every(c=>c.checked)
+      checks.forEach(c=>{c.checked=!all})
+      update()
+    }
+    draw()
+  }
+}

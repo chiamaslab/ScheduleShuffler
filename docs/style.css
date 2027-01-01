@@ -282,3 +282,26 @@ td small {display:block;margin:3px 0 0 2px;font-size:11px}
 @media(max-width:990px) {
   .people button b small::after {content:"n"}
 }
+
+#notice:has([data-action=suggest]) {display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px}
+#notice .btn {color:var(--teal)}
+.repair-reason {background:#fff2e6;color:#864419;padding:12px 15px;border-radius:9px;overflow-wrap:anywhere}
+#repair-heading {font-size:15px;margin:0}
+#toggle-changes {flex:none}
+#repair-edits {margin-top:10px;border:1px solid var(--line);border-radius:10px}
+#repair-edits label {padding:11px 14px;cursor:pointer;overflow-wrap:anywhere;gap:12px}
+#repair-edits label+label {border-top:1px solid var(--line)}
+#repair-edits label:hover {background:var(--shade)}
+#repair-edits small {font-size:13px}
+#repair-result {font-size:14px;padding:14px 16px;background:var(--shade);border-radius:10px;overflow-wrap:anywhere}
+#repair-result>*+* {margin-top:6px}
+#repair-result.verified {background:#e8f6f2;color:#105c50}
+#repair-result.unverified {background:#fff1e4;color:#864419}
+#repair-result summary {cursor:pointer;font-weight:600}
+#repair-result table {margin:8px 0 0;font-size:13px}
+#repair-result th,#repair-result td {text-align:left;width:auto;padding:5px;min-width:0}
+#repair-result th:first-child,#repair-result td:first-child {width:60%;min-width:0}
+@media(max-width:420px) {
+  dialog:has(#repair-edits) .dialog-foot {gap:6px;padding:12px}
+  dialog:has(#repair-edits) .dialog-foot .btn {font-size:13px;padding:0 9px}
+}

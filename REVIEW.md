@@ -27,6 +27,18 @@ The references below identify the local source files that were reviewed. They ar
 6. If requested, tighten the minimum rest and search again. A larger minimum always restricts the set of possible schedules. Keep the best complete result and claim optimality only when a higher minimum has been ruled out.
 7. Recheck the returned assignments separately from the search. A worker runs the solver with the project's 1–300 second budget, defaulting to five seconds. The page allows three additional seconds for worker startup and delivery. Expiration without a schedule means the answer is still unknown. It never establishes infeasibility.
 
+## How suggestions are checked
+
+The [repair search](docs/repair.js) runs in its own browser worker. It tests the original project first. A timeout leaves feasibility undecided. Only an infeasible original triggers a search for edits. Every option must pass the independent calendar audit after [applying exactly the listed changes](docs/repair-plan.js). Selecting a subset starts from the original draft and checks it again.
+
+- [Lock releases](docs/repair-locks.js) are searched in increasing numbers. Leave, conflicting locks and unavailable cards force particular releases or a choice of releases. A capacity check discards combinations that cannot fill the remaining quotas. A timeout on a smaller combination precludes a minimum claim.
+- [Quota changes](docs/repair-quotas.js) count edited provider and shift type pairs. Capacity bounds rule out some smaller changes. When every count is exact and the totals add up, a transfer must change at least two cells. The search checks two-cell transfers before splitting a transfer across three cells. A three-cell minimum requires ruling out every two-cell transfer.
+- Staffing estimates use groups of mutually incompatible cards and the number of available providers. An endpoint of each approved exception is excluded from that bound. A window that needs extra providers can also require changes to existing zero quotas. A staffing minimum applies with locks fixed, with any quota minimum conditional on that staffing level.
+
+The time limit and candidate limits bound this search. It can miss feasible combinations. A minimum label applies only within the stated category and counts edits. The number of cards moved, the effect of a released holiday and the cost of an extra provider are different considerations. The coordinator chooses which edits to accept.
+
+The [review tests](tests/repair.test.js) cover partial acceptance, timeouts, staffing, automatic counts and mixed conflicts. [Lock tests](tests/repair-locks.test.js) and [quota tests](tests/repair-quotas.test.js) compare small calendars with exhaustive enumeration.
+
 ## Regression results
 
 These are deterministic, seeded tests. A search node is one attempted assignment. It is a different unit from an old whole-deck shuffle, so these counts should not be read as a speedup ratio.

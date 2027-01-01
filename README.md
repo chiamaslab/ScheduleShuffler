@@ -54,6 +54,16 @@ Use **Shift rules → Search limit (seconds)** to allow 1–300 whole seconds fo
 
 If a search times out, try a longer limit or another shuffle. The solver stops early when it finishes. Select **Cancel** to stop the current attempt and keep your previous calendar. A **No solution** message means the solver found a conflict or exhausted the search. More time cannot resolve that result.
 
+### Review suggested changes
+
+Try **File → Conflict example**, then **Suggest changes**. You can also start from **Shift deck** on any unassigned draft. The app first checks whether the original rules work. If they do, you can use the schedule unchanged.
+
+1. Compare the verified options. One change means releasing one locked card, editing one provider’s quota for one shift type, or adding one relief provider. A released card stays on the calendar. Check who would cover it and any linked spacing exceptions that would disappear.
+2. Review the provider totals. Changing a zero quota can make someone eligible for a shift. Relief providers are placeholders with no time off entered. Confirm skills and availability before using the roster.
+3. Uncheck any edits you want to decline. The app checks that selection again. **Apply & schedule** uses the checked edits and the verified assignments. If the selection has no verified solution, you can change it or explicitly **Save edits to draft**. Cancel leaves the project alone. **Undo** restores it after applying.
+
+Dates, duties, time off and spacing rules stay fixed. A minimum applies to the stated type of repair, such as the fewest locks released with all quotas fixed. Other choices are labeled when the minimum is unknown. The search uses the project’s time limit and may miss alternatives. The preview checks feasibility. If **Maximize** is on, shuffle again after applying to optimize spacing.
+
 ## Collect time off
 
 In the hosted app, select **Time off → Copy link**. The link contains only the period dates. Providers use it to prepare their own requests and send you the generated text or CSV. **Draft email** opens their mail application with a blank recipient. The coordinator imports the responses. There is no shared inbox or account system.
