@@ -1,5 +1,7 @@
 import {buildCards, validate, sample, mixedSample, deck, audit, presets, date, day, days, weekday, conflict, overlaps, pairKey, searchBudget} from './model.js';
-import {parseRequests, scheduleCSV, scheduleICS} from './exchange.js';
+import {parseRequests, scheduleCSV, scheduleICS, dailyCSV, statsCSV} from './exchange.js';
+import {scheduleStats} from './stats.js';
+import {showReport} from './reports.js';
 import {icon} from './icons.js';
 import {reviewRepairs} from './repair-view.js';
 import {editRepairSettings} from './repair-settings.js';
@@ -196,7 +198,8 @@ function render() {
         const byType = totals.map(t=>t.name+' · '+mine.filter(c=>c.type===t.id).length).join('\n');
         return `<button draggable="true" data-action="filter" data-id="${p.id}" aria-pressed="${filter===p.id}"
           title="${esc(p.name+'\n'+load+'\n'+byType)}">${badge(p)}<span>${esc(p.name)}</span><b aria-label="${load}">${mine.length} <small>· ${nights}</small></b></button>`;
-      }).join('')+`</div><p class="hint">Select to highlight, or drag a name onto a shift to lock it.</p>`;
+      }).join('')+`</div><p class="hint">Select to highlight, or drag a name onto a shift to lock it.</p>`+
+      (filled && !job ? `<button class="link view-stats" data-action="stats">${icon('stats')}View statistics</button>` : '');
   $('#deck').innerHTML=panelTitle('Shift deck','setup')+
     totals.map(t=>`<div class="metric">${icon(shiftIcon(t))}<span>${esc(t.name)}</span><b>${t.count}</b></div>`).join('')+
     `<div class="metric sum">${icon('layers')}<span>Total cards</span><b>${cards.length}</b></div>
@@ -676,19 +679,24 @@ function requestsDialog(iso) {
   };
 }
 
-function download(content,extension,mime) {
+function download(content,extension,mime,prefix='call') {
   const url=URL.createObjectURL(new Blob([content],{type:mime+';charset=utf-8'}));
   const a=document.createElement('a');
   a.href=url;
-  a.download='call-'+plan.start+'_'+plan.end+'.'+extension;
+  a.download=prefix+'-'+plan.start+'_'+plan.end+'.'+extension;
   a.click();
   setTimeout(()=>URL.revokeObjectURL(url),30000);
 }
 function exportSchedule(format) {
   if (!Object.keys(plan.assignments).length || job) throw Error('Finish a shuffle before exporting a schedule.');
   audit(plan,cards,plan.assignments);
+  if (format==='print') return window.print();
+  if (format==='daily-csv') return download(dailyCSV(plan,cards),'csv','text/csv','daily-coverage');
+  if (format==='stats-csv') return download(statsCSV(plan,scheduleStats(plan,cards)),'csv','text/csv','statistics');
+  if (format==='stats' || format==='summary') {
+    return showReport(format,{plan,cards,dialog,modal,esc,period,download});
+  }
   const rows=cards.map(c=>({...c,type:c.label,provider:provider(plan.assignments[c.id]).name,locked:!!plan.locks[c.id]}));
-  if (format==='print') window.print();
   if (format==='ics') download(scheduleICS(rows),format,'text/calendar');
   if (format==='csv') download(scheduleCSV(rows),format,'text/csv');
 }
@@ -720,8 +728,11 @@ function help() {
     <p>Choose Shift deck → Repair settings, or Suggest changes on a draft. Select No additional providers to use just your current roster. Protect all locked shifts or quotas, or choose individual ones. Protect both locks to preserve a spacing exception. Automatic quotas keep sharing the remaining work.</p>
     <p>Save settings keeps your choices with the project. Find suggestions tries them first. Uncheck edits to preview just the remaining changes. Choose Find another solution to protect unchecked locks and quotas and search again. Declining relief staff caps additions at the number left checked.</p>
     <p>Back to choices lets you reconsider. Applying a repair saves your initial settings. Further rejections last for this review. Undo restores the previous project. Try File → Conflict example.</p>
+    <h3>Print and export</h3>
+    <p>Choose Export → One-page calendar for the entire period. Print it in landscape, save as PDF or download the calendar as an SVG image. Choose a single shift type for a simpler view. Print this month keeps the monthly detail.</p>
+    <p>View statistics shows requests met and days off between shifts for each provider and the team. Download Statistics CSV for counts by shift type. Daily coverage CSV has one row per date. Schedule CSV and Calendar (.ics) have one entry per card.</p>
     <h3>Keep a copy</h3>
-    <p>The schedule stays in this tab. File → Save project includes all requests and locks. Exports include assignments only. Keep downloaded files private and avoid patient information.</p>
+    <p>The schedule stays in this tab. File → Save project includes all requests and locks. Statistics include request counts. Exports omit time-off dates. Keep downloaded files private and avoid patient information.</p>
     ${btn('new','New schedule','plus')}</div>`);
 }
 document.addEventListener('click',event=>{
@@ -782,6 +793,7 @@ document.addEventListener('click',event=>{
       case 'help': return help();
       case 'open': return $('#project').click();
       case 'save': return download(JSON.stringify(plan,null,2),'json','application/json');
+      case 'summary': case 'stats': case 'stats-csv': case 'daily-csv':
       case 'csv': case 'ics': case 'print': return exportSchedule(action);
     }
   });

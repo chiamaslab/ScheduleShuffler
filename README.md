@@ -18,7 +18,32 @@ This version keeps the cards. It counts them from your calendar, fills the harde
 4. Click a shift or drag a provider onto it to lock the whole card. Click again to remove the lock. Locks count toward the provider’s quota. Select a provider in the sidebar to highlight all their shifts.
 5. Add **Time off** and click **Shuffle**. The app also shuffles automatically after a change invalidates a schedule. **Undo** steps back through up to 20 changes in the current page.
 6. Click the month name to jump between months. The counts cover the entire period. Check the coverage line, particularly any nights without configured shifts.
-7. Use **File → Save project** to keep an editable JSON file. Use **Export** for a schedule CSV, an all-day iCalendar file or a printout of the displayed month. CSV and iCalendar include the whole period, with one row or event per card.
+7. Use **File → Save project** to keep an editable JSON file. Open **Export** to print, download a calendar or review statistics for a completed schedule.
+
+### Print and export
+
+Choose **Export → One-page calendar** to preview every month on one landscape sheet. Select **Print / Save PDF** and choose your printer or the browser’s PDF option. The page is designed for landscape Letter or A4. Turn off browser headers and footers if they take up space. Use **Download SVG** for a scalable image.
+
+Each date shows who covers that night. The key matches provider codes to names, including people with the same initials. A date without a code has no shift in the selected view. When services run in parallel, the letter before the dot identifies the shift type. For example, `B·JC` means provider JC is assigned to service B. For dense schedules, select one shift type at a time or use **Print this month** for larger labels.
+
+| Export | Contents |
+| --- | --- |
+| Schedule CSV | One row per card with start, end, shift type, provider and lock status |
+| Daily coverage CSV | One row per date, including days without call, and one column per shift type |
+| Calendar (.ics) | One all-day event per card, including multi-night blocks |
+| Statistics CSV | Provider and team totals, counts by shift type, requests met, percentage met, and the number and length of breaks |
+
+Exports cover the whole period except **Print this month**. Highlighting a provider on the main calendar does not filter exports. The calendars and coverage files omit time-off requests. Statistics include counts by provider without request dates. Keep files with staff information private.
+
+### Read the statistics
+
+Choose **View statistics** under the provider list or **Export → Schedule statistics**. You can print the report or download the CSV. Each provider and the team get the following measures.
+
+- **Shifts and nights** count each card once and each assigned night once. Two people covering parallel services on the same date contribute two provider-nights.
+- **Time off requests met** counts each saved range once, even when it spans multiple nights. A request is met when the provider works none of its nights within the schedule. Ranges entirely outside the schedule are excluded. Time off is a hard rule, so every in-period request must be met before a schedule passes verification.
+- **Average, minimum and maximum days off** measure the full days between one shift’s end and the same provider’s next start. A shift ending Sunday followed by a Wednesday start gives two days off. Back-to-back shifts give zero, including approved spacing exceptions. The team average gives each break equal weight. Time before the first shift and after the last shift is excluded.
+
+A dash in the report or an empty rate or break length in the CSV means there were no requests or no breaks to measure.
 
 ### Patterns and spacing
 

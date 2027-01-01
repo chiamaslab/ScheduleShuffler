@@ -1,3 +1,5 @@
+import { date, day, days, weekday } from "./model.js";
+
 // Each request covers whole call nights, including both endpoints.
 const isoDate = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -118,6 +120,49 @@ export function scheduleCSV(rows) {
     lines.push([start, end, type, provider, locked ? "Yes" : "No"].map(csvField).join(","));
   }
   return lines.join("\r\n") + "\r\n";
+}
+
+function tableCSV(rows) {
+  return rows.map(row => row.map(value => csvField(value ?? "")).join(",")).join("\r\n") + "\r\n";
+}
+
+// Expand each audited card into its call nights. A blank cell means that
+// service has no shift on that date. Parallel services get separate columns.
+export function dailyCSV(plan, cards) {
+  const first = day(plan.start);
+  const columns = new Map(plan.types.map((type, i) => [type.id, i + 2]));
+  const names = new Map(plan.providers.map(p => [p.id, p.name]));
+  const rows = Array.from({ length: day(plan.end) - first + 1 }, (_, i) => [
+    date(first + i), days[weekday(first + i)], ...plan.types.map(() => ""),
+  ]);
+  for (const card of cards) {
+    const provider = names.get(plan.assignments[card.id]);
+    if (!provider) throw new Error("The schedule is incomplete.");
+    const end = day(card.end);
+    for (let n = day(card.start); n <= end; n++) {
+      rows[n - first][columns.get(card.type)] = provider;
+    }
+  }
+  return tableCSV([["Date", "Day", ...plan.types.map(t => t.name)], ...rows]);
+}
+
+// Numeric zero is meaningful for adjacent shifts. Leave missing samples
+// blank and report the pooled team statistics supplied by the calculator.
+export function statsCSV(plan, stats) {
+  const header = [
+    "Provider", "Cards", "Nights", "Time off requests", "Requests met", "Percent met",
+    "Breaks", "Average days off", "Minimum days off", "Maximum days off",
+    ...plan.types.map(t => "Cards - " + t.name),
+  ];
+  const values = (name, row) => [
+    name, row.cards, row.nights, row.requests, row.met,
+    row.requests > 0 && row.met != null ? (100 * row.met / row.requests).toFixed(1) + "%" : "",
+    row.breaks, row.average == null ? "" : row.average.toFixed(2), row.min, row.max,
+    ...plan.types.map(t => row.byType?.[t.id]),
+  ];
+  return tableCSV([
+    header, ...stats.providers.map(p => values(p.name, p)), values("Team total", stats.team),
+  ]);
 }
 
 function calendarText(text) {

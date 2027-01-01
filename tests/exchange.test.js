@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { csvField, parseRequests, scheduleCSV, scheduleICS } from "../docs/exchange.js";
+import { csvField, dailyCSV, parseRequests, scheduleCSV, scheduleICS, statsCSV } from "../docs/exchange.js";
+import { presets, sample, validate } from "../docs/model.js";
 
 const providers = [
   { name: "Dr Stone", id: "p1" },
@@ -90,6 +91,71 @@ test("CSV quotes names and protects formula-like cells", () => {
     'Start,End,Shift,Provider,Locked\r\n' +
     '"2027-12-29","2027-12-31","Weekend","Lee, ""Jo""","Yes"\r\n' +
     '"2027-12-29","2027-12-31","\'=1+2","\' @SUM(A1)","No"\r\n');
+});
+
+test("daily CSV includes leap day, clipped blocks, simultaneous calls and uncovered nights", () => {
+  const plan = {
+    ...sample(), start: "2028-02-28", end: "2028-03-03", minRest: 0, locks: {},
+    providers: providers.map(p => ({ ...p, quotas: {} })),
+    off: [{ provider: "p1", start: "2027-11-05", end: "2027-11-06" }],
+    types: [
+      { id: "long", name: "Primary", starts: [6], span: 4, sameRest: 0 },
+      { id: "backup", name: '=Backup, "B"', starts: [1], span: 1, sameRest: 0 },
+    ],
+    blocks: [{ id: "friday", type: "backup", start: "2028-03-03", end: "2028-03-03", replace: [] }],
+    assignments: { "long_2028-02-27": "p2", "backup_2028-02-29": "p1", custom_friday: "p2" },
+  };
+  const cards = validate(plan);
+  assert.equal(dailyCSV(plan, cards), [
+    '"Date","Day","Primary","\'=Backup, ""B"""',
+    '"2028-02-28","Mon","Lee, ""Jo""",""',
+    '"2028-02-29","Tue","Lee, ""Jo""","Dr Stone"',
+    '"2028-03-01","Wed","Lee, ""Jo""",""',
+    '"2028-03-02","Thu","",""',
+    '"2028-03-03","Fri","","Lee, ""Jo"""',
+    "",
+  ].join("\r\n"));
+  assert.throws(() => dailyCSV({ ...plan, assignments: {} }, cards), /incomplete/);
+});
+
+test("daily CSV keeps calendar dates in order over a daylight saving boundary", () => {
+  const plan = {
+    ...sample(), start: "2027-03-13", end: "2027-03-15", minRest: 0,
+    types: presets.week.types, providers: providers.map(p => ({ ...p, quotas: {} })),
+    locks: {}, off: [], assignments: { "week_2027-03-08": "p1", "week_2027-03-15": "p2" },
+  };
+  assert.equal(dailyCSV(plan, validate(plan)), [
+    '"Date","Day","Full week"',
+    '"2027-03-13","Sat","Dr Stone"',
+    '"2027-03-14","Sun","Dr Stone"',
+    '"2027-03-15","Mon","Lee, ""Jo"""',
+    "",
+  ].join("\r\n"));
+});
+
+test("stats CSV preserves zero gaps, leaves absent metrics blank, and uses the pooled team mean", () => {
+  const types = [{ id: "main", name: "Week, A" }, { id: "other", name: "Backup" }];
+  const stats = {
+    providers: [
+      { name: "Dr Stone", cards: 3, nights: 9, requests: 3, met: 2, breaks: 2, average: 2.5,
+        min: 0, max: 5, byType: { other: 1, main: 2 } },
+      { name: 'Lee, "Jo"', cards: 2, nights: 2, requests: 1, met: 0, breaks: 1, average: 0,
+        min: 0, max: 0, byType: { main: 0, other: 2 } },
+      { name: "@Example", cards: 1, nights: 1, requests: 0, met: 0, breaks: 0, average: null,
+        min: null, byType: { main: 0, other: 1 } },
+    ],
+    team: { cards: 6, nights: 12, requests: 4, met: 2, breaks: 3, average: 5 / 3,
+      min: 0, max: 5, byType: { main: 2, other: 4 } },
+  };
+  assert.equal(statsCSV({ types }, stats), [
+    '"Provider","Cards","Nights","Time off requests","Requests met","Percent met",' +
+      '"Breaks","Average days off","Minimum days off","Maximum days off","Cards - Week, A","Cards - Backup"',
+    '"Dr Stone","3","9","3","2","66.7%","2","2.50","0","5","2","1"',
+    '"Lee, ""Jo""","2","2","1","0","0.0%","1","0.00","0","0","0","2"',
+    '"\'@Example","1","1","0","0","","0","","","","0","1"',
+    '"Team total","6","12","4","2","50.0%","3","1.67","0","5","2","4"',
+    "",
+  ].join("\r\n"));
 });
 
 test("iCalendar uses one event per card with exclusive DTEND across year and DST boundaries", () => {

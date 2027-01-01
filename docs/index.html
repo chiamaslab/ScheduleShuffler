@@ -9,6 +9,7 @@
   <title>ScheduleShuffler · On-call calendar</title>
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="reports.css">
   <script type="module" src="app.js"></script>
 </head>
 <body>
@@ -35,9 +36,15 @@
       </details>
       <details><summary class="btn"><i data-icon="download"></i>Export<i data-icon="down"></i></summary>
         <div class="menu">
-          <button data-action="csv"><i data-icon="grid"></i>Schedule CSV</button>
-          <button data-action="ics"><i data-icon="calendar"></i>Calendar (.ics)</button>
+          <button data-action="summary"><i data-icon="calendar"></i>One-page calendar</button>
           <button data-action="print"><i data-icon="print"></i>Print this month</button>
+          <hr>
+          <button data-action="stats"><i data-icon="stats"></i>Schedule statistics</button>
+          <button data-action="stats-csv"><i data-icon="download"></i>Statistics CSV</button>
+          <hr>
+          <button data-action="csv"><i data-icon="grid"></i>Schedule CSV</button>
+          <button data-action="daily-csv"><i data-icon="grid"></i>Daily coverage CSV</button>
+          <button data-action="ics"><i data-icon="calendar"></i>Calendar (.ics)</button>
         </div>
       </details>
     </div>

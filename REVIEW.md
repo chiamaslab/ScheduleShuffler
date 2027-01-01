@@ -27,6 +27,12 @@ The references below identify the local source files that were reviewed. They ar
 6. If requested, tighten the minimum rest and search again. A larger minimum always restricts the set of possible schedules. Keep the best complete result and claim optimality only when a higher minimum has been ruled out.
 7. Recheck the returned assignments separately from the search. A worker runs the solver with the project's 1–300 second budget, defaulting to five seconds. The page allows three additional seconds for worker startup and delivery. Expiration without a schedule means the answer is still unknown. It never establishes infeasibility.
 
+## How reports are checked
+
+All schedule exports run the independent assignment audit first. The [statistics calculator](docs/stats.js) orders each provider’s shifts, computes actual end-to-start gaps in UTC calendar days, and pools those gaps for the team. It checks request ranges against assigned nights separately from the audit. [Statistics tests](tests/stats.test.js) exercise missed requests, partial ranges, approved exceptions, unequal workloads, and the distinction between zero rest and no observed breaks.
+
+The [summary calendar](docs/summary.js) places every date in a single landscape SVG. The preview, image download and printout use the same layout. [Calendar tests](tests/summary.test.js) cover leap day, parallel calls, duplicate initials, escaped names, unconfigured dates and the 730-night limit. [Export tests](tests/exchange.test.js) check daily coverage and statistics CSVs, including missing values and spreadsheet formula protection.
+
 ## How suggestions are checked
 
 The [repair search](docs/repair.js) runs in its own browser worker. It tests the original project first. A timeout leaves feasibility undecided. Only an infeasible original triggers a search for edits. Every option must pass the independent calendar audit after [applying exactly the listed changes](docs/repair-plan.js). Selecting a subset starts from the original draft and checks it again.
