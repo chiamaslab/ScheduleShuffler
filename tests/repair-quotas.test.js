@@ -23,6 +23,7 @@ function repairs(plan, options) {
     const revised = structuredClone(plan)
     const changed = new Set()
     for (const {provider,type,value} of edits) {
+      assert.ok(!options?.keepQuotas?.has(provider+'|'+type))
       const {quotas} = revised.providers.find(p => p.id===provider)
       assert.notEqual(quotas[type],value)
       changed.add(provider+'_'+type)
@@ -85,6 +86,38 @@ test('two automatic providers can share the remainder after two distinct exact e
   assert.notEqual(answer.edits[0].type,answer.edits[1].type)
   plan.providers.pop()
   assert.deepEqual(repairs(plan),[])
+})
+
+test('keeping a large exact count can raise the provable minimum for the other cells', () => {
+  const plan = project(3, i => ({daily:i ? 2 : 5}), {
+    end:'2030-01-05',types:presets.daily.types,minRest:0,sameRest:0
+  })
+  const [first] = repairs(plan)
+  assert.deepEqual(first.edits,[{provider:'p0',type:'daily',value:1}])
+  const keepQuotas = new Set(['p0|daily'])
+  const [exact,balanced] = repairs(plan,{keepQuotas})
+  assert.equal(exact.proven,true)
+  assert.deepEqual(exact.edits.map(e => e.value),[0,0])
+  assert.equal(balanced.balanced,true)
+  assert.deepEqual(balanced.edits.map(e => e.value),[null,null])
+  assert.deepEqual([...keepQuotas],['p0|daily'])
+  keepQuotas.add('p1|daily')
+  assert.deepEqual(repairs(plan,{keepQuotas}),[])
+})
+
+test('keeping one zero and automatic quotas still permits the opposite two-cell repair', () => {
+  const types = ['a','b'].map(id => ({...presets.daily.types[0],id,name:id}))
+  const plan = project(4, i => i<2 ? {a:0,b:0} : {a:null}, {
+    end:'2030-01-15',types,minRest:1,sameRest:0
+  })
+  const [first] = repairs(plan)
+  for (const {provider,type} of first.edits) {
+    const keepQuotas = new Set([provider+'|'+type,'p2|a','p3|a','p2|b','p3|b'])
+    const [other] = repairs(plan,{keepQuotas})
+    assert.equal(other.proven,true)
+    assert.deepEqual(other.edits.map(e => e.value),[8,8])
+    assert.notEqual(other.edits[0].type,other.edits[1].type)
+  }
 })
 
 test('a spacing exception can increase capacity, so a single edit suffices', () => {

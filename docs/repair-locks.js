@@ -50,7 +50,7 @@ function capacityCheck(next, edges, minimum, expired) {
   }
 }
 
-export function lockRepairs(plan, cards, {deadline = performance.now()+1500, limit = 3} = {}) {
+export function lockRepairs(plan, cards, {deadline = performance.now()+1500, limit = 3, keepLocks = new Set()} = {}) {
   const {providers, locks, exceptions = []} = plan
   const expired = () => performance.now() >= deadline
   if (limit <= 0 || !Object.keys(locks).length || expired()) return []
@@ -75,10 +75,14 @@ export function lockRepairs(plan, cards, {deadline = performance.now()+1500, lim
     eligible.push(row)
     if (Object.hasOwn(locks,c.id)) {
       const p = providers.findIndex(person => person.id === locks[c.id])
-      if (!row.includes(p)) mandatory.push(i)
-      else {
+      if (!row.includes(p)) {
+        if (keepLocks.has(c.id)) return []
+        mandatory.push(i)
+      } else {
+        // Protected locks still consume quota and block nearby cards, but
+        // never enter the list of optional releases.
         fixed[i] = p
-        pins.push(i)
+        if (!keepLocks.has(c.id)) pins.push(i)
       }
     }
     for (let j = 0; j < i; j++) {
@@ -90,6 +94,7 @@ export function lockRepairs(plan, cards, {deadline = performance.now()+1500, lim
     }
   }
 
+  const original = fixed.slice()
   const available = new Uint8Array(N*P), count = new Int32Array(N)
   const possible = capacityCheck(next,edges,minimum,expired)
   const blocked = new Uint8Array(P)
@@ -101,6 +106,10 @@ export function lockRepairs(plan, cards, {deadline = performance.now()+1500, lim
       if (fixed[i] >= 0) continue
       count[i] = 0
       blocked.fill(0)
+      // A minimum release set must change the owner of every released
+      // card. Otherwise we can restore its lock (and any linked waiver)
+      // without changing the assignment. Prune those redundant branches.
+      if (original[i] >= 0) blocked[original[i]] = 1
       for (const j of edges[i]) if (fixed[j] >= 0) blocked[fixed[j]] = 1
       for (const p of eligible[i]) {
         if (blocked[p]) continue
@@ -109,19 +118,22 @@ export function lockRepairs(plan, cards, {deadline = performance.now()+1500, lim
       }
       // A free card has no exception. To assign it to a given provider,
       // every incompatible lock held by that provider must be released.
-      if (!count[i]) return eligible[i].map(p => edges[i].filter(j => fixed[j] === p))
+      if (!count[i]) return eligible[i].filter(p => p !== original[i])
+        .map(p => edges[i].filter(j => fixed[j] === p))
     }
     return null
   }
 
   const results = []
-  let unknown = Infinity, unchanged = false
+  let unknown = Infinity, unchanged = false, attempts = 0
   function attempt(ids) {
     const remaining = {...locks}
     for (const id of ids) delete remaining[id]
     const trial = {...plan, cards, locks:remaining, maximize:false,
       exceptions:exceptions.filter(e => remaining[e.a] && remaining[e.b])}
-    const timeoutMs = Math.min(25, deadline-performance.now())
+    // Allow a longer search for the first few candidates, then share
+    // the budget across more alternatives in large release sets.
+    const timeoutMs = Math.min(++attempts <= 16 ? 25 : 8, deadline-performance.now())
     if (timeoutMs <= 0) return
     const result = solve(trial, {timeoutMs})
     if (result.status === 'timeout') unknown = Math.min(unknown,ids.length)
@@ -152,7 +164,8 @@ export function lockRepairs(plan, cards, {deadline = performance.now()+1500, lim
     }
     if (groups) {
       for (const group of groups) {
-        if (group.length > left || group.some(i => i < first)) continue
+        // Both conflicting pairs and blocked cards require whole groups.
+        if (group.length > left || group.some(i => i < first || keepLocks.has(cards[i].id))) continue
         const owner = fixed[group[0]]
         for (const i of group) fixed[i] = -1
         visit(left-group.length, first)

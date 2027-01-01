@@ -292,7 +292,14 @@ td small {display:block;margin:3px 0 0 2px;font-size:11px}
 #repair-edits label {padding:11px 14px;cursor:pointer;overflow-wrap:anywhere;gap:12px}
 #repair-edits label+label {border-top:1px solid var(--line)}
 #repair-edits label:hover {background:var(--shade)}
+#repair-edits label:has(input:not(:checked)) {background:var(--shade);color:var(--muted)}
 #repair-edits small {font-size:13px}
+#repair-kept {padding:12px 15px;border-radius:9px;background:#ebf4f9;color:#21485d;overflow-wrap:anywhere}
+#repair-kept .between {flex-wrap:wrap;gap:6px}
+#repair-kept ul {padding-left:18px;margin:6px 0 0;font-size:13px}
+#repair-message {overflow-wrap:anywhere}
+#repair-next {order:-1;margin-right:auto}
+.dialog-foot:has(#repair-next) {flex-wrap:wrap}
 #repair-result {font-size:14px;padding:14px 16px;background:var(--shade);border-radius:10px;overflow-wrap:anywhere}
 #repair-result>*+* {margin-top:6px}
 #repair-result.verified {background:#e8f6f2;color:#105c50}
@@ -301,6 +308,9 @@ td small {display:block;margin:3px 0 0 2px;font-size:11px}
 #repair-result table {margin:8px 0 0;font-size:13px}
 #repair-result th,#repair-result td {text-align:left;width:auto;padding:5px;min-width:0}
 #repair-result th:first-child,#repair-result td:first-child {width:60%;min-width:0}
+@media(max-width:560px) {
+  #repair-next {width:100%;margin:0}
+}
 @media(max-width:420px) {
   dialog:has(#repair-edits) .dialog-foot {gap:6px;padding:12px}
   dialog:has(#repair-edits) .dialog-foot .btn {font-size:13px;padding:0 9px}

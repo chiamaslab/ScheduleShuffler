@@ -47,7 +47,7 @@ function minimum(deficit, gains) {
   return Infinity
 }
 
-function analyze(plan, cards, caps) {
+function analyze(plan, cards, caps, keepQuotas) {
   const {providers} = plan
   const columns = plan.types.map(({id}) => {
     const group = cards.filter(c => c.type === id)
@@ -56,22 +56,28 @@ function analyze(plan, cards, caps) {
     const pins = providers.map(p => group.filter(c => plan.locks[c.id] === p.id).length)
     const values = providers.map(p => p.quotas[id])
     const fixed = values.flatMap((q,i) => q == null ? [] : [i])
+    // Protected exact counts still consume cards. Automatic entries always
+    // remain automatic, so their shares can follow the remaining deck.
+    const editable = fixed.filter(i => !keepQuotas.has(providers[i].id+'|'+id))
     const auto = providers.length-fixed.length
     const max = sum(values.map(q => q ?? cap))
     const min = sum(values.map((q,i) => q ?? pins[i]))
-    const need = Math.max(
-      minimum(count-max, fixed.map(i => cap-values[i])),
-      minimum(min-count, fixed.map(i => values[i]-pins[i])),
-      fixed.filter(i => values[i]<pins[i] || values[i]>cap).length
+    const required = fixed.filter(i => values[i]<pins[i] || values[i]>cap)
+    const need = required.some(i => !editable.includes(i)) ? Infinity : Math.max(
+      minimum(count-max, editable.map(i => cap-values[i])),
+      minimum(min-count, editable.map(i => values[i]-pins[i])),
+      required.length
     )
-    return {id,count,cap,pins,values,fixed,auto,need}
+    return {id,count,cap,pins,values,fixed,editable,auto,need}
   })
   // An unchanged provider can contribute at most their current quotas plus
   // the full capacity of every automatic type. Editing several cells on the
   // same provider still cannot exceed the mixed capacity.
   const current = providers.map((_,i) =>
     Math.min(caps.total,sum(columns.map(c => c.values[i] ?? c.cap))))
-  const people = minimum(cards.length-sum(current), current.map(q => caps.total-q))
+  const potential = providers.map((_,i) =>
+    Math.min(caps.total,sum(columns.map(c => c.editable.includes(i) ? c.cap : c.values[i] ?? c.cap))))
+  const people = minimum(cards.length-sum(current), current.map((q,i) => potential[i]-q))
   const bound = Math.max(people,sum(columns.map(c => c.need)))
   return {columns,bound}
 }
@@ -146,7 +152,7 @@ function allocate(plan, columns, selected, count) {
 // capacity lower bound above is used to certify minimum edit counts.
 function candidates(plan, columns, affected, count, size, deadline) {
   const selected = new Map(affected.map(c => [c.id,[]]))
-  const cells = affected.flatMap(c => c.fixed.map(i => [c,i]))
+  const cells = affected.flatMap(c => c.editable.map(i => [c,i]))
   const proposals = []
   let visits = 0
   function choose(start, remaining) {
@@ -171,22 +177,22 @@ function candidates(plan, columns, affected, count, size, deadline) {
   return proposals.sort((a,b) => a.range-b.range || a.byType-b.byType || a.squares-b.squares)
 }
 
-export function quotaRepairs(plan,cards,{deadline=performance.now()+1500,limit=3}={}) {
+export function quotaRepairs(plan,cards,{deadline=performance.now()+1500,limit=3,keepQuotas=new Set()}={}) {
   const answers = []
   if (limit<1 || performance.now()>=deadline) return answers
   const caps = capacities(plan,cards,deadline)
   if (!caps) return answers
-  const {columns,bound} = analyze(plan,cards,caps)
+  const {columns,bound} = analyze(plan,cards,caps,keepQuotas)
   if (!bound || !Number.isFinite(bound)) return answers
   // Automatic assignments can exhaust the team even when each column
   // individually adds up. In that case release fixed cells in those types.
   let affected = columns.filter(c => c.need)
-  if (!affected.length) affected = columns.filter(c => c.auto && c.fixed.length)
-  const balanced = affected.flatMap(c => c.fixed.map(i => ({
+  if (!affected.length) affected = columns.filter(c => c.auto && c.editable.length)
+  const balanced = affected.flatMap(c => c.editable.map(i => ({
     provider:plan.providers[i].id,type:c.id,value:null
   })))
 
-  function tryEdits(edits, even=false) {
+  function tryEdits(edits, even=false, expanded=false) {
     const providers = plan.providers.map(p => ({...p,quotas:{...p.quotas}}))
     for (const edit of edits) {
       providers.find(p => p.id===edit.provider).quotas[edit.type] = edit.value
@@ -197,7 +203,7 @@ export function quotaRepairs(plan,cards,{deadline=performance.now()+1500,limit=3
     const result = solve({...revised,cards},{seed:1,timeoutMs})
     if (result.status!=='solved') return false
     audit(revised,cards,result.assignments)
-    answers.push({edits,assignments:result.assignments,proven:edits.length===bound,balanced:even})
+    answers.push({edits,assignments:result.assignments,proven:edits.length===bound,balanced:even,expanded})
     return true
   }
 
@@ -208,5 +214,18 @@ export function quotaRepairs(plan,cards,{deadline=performance.now()+1500,limit=3
     }
   }
   if (answers.length<limit && balanced.length) tryEdits(balanced,true)
+  // A protected count can concentrate the work on too few providers.
+  // Reassigning a different type (for example weekends) may free enough
+  // capacity to retain the existing team. Offer a second distribution too.
+  if (!answers.length && keepQuotas.size && columns.some(c=>c.editable.length && !affected.includes(c))) {
+    const wider=columns.filter(c=>c.editable.length)
+    const end=Math.min(sum(wider.map(c=>c.editable.length)),bound+6)
+    for (let n=bound; n<=end && answers.length<Math.min(2,limit) && performance.now()<deadline; n++) {
+      const proposals=candidates(plan,columns,wider,cards.length,n,deadline)
+      for (const {edits} of proposals.slice(0,24)) {
+        if (performance.now()>=deadline || tryEdits(edits,false,true)) break
+      }
+    }
+  }
   return answers
 }

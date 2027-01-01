@@ -16,13 +16,16 @@ function schedule(n,locks,people=['p','q']) {
 
 function checked(plan,options={}) {
   const copy=structuredClone(plan)
+  const kept=structuredClone(options.keepLocks)
   const results=lockRepairs(plan,plan.cards,options)
   assert.deepEqual(plan,copy)
+  assert.deepEqual(options.keepLocks,kept)
   for (const {ids,assignments} of results) {
     const locks={...plan.locks}
     assert.equal(ids.length,new Set(ids).size)
     for (const id of ids) {
       assert.ok(Object.hasOwn(locks,id))
+      assert.ok(!kept?.has(id))
       assert.notEqual(locks[id],assignments[id])
       delete locks[id]
     }
@@ -42,6 +45,19 @@ test('a forced time-off release also needs a second release to preserve quotas',
   assert.ok(results.every(r=>r.proven))
   assert.equal(checked(plan,{limit:1}).length,1)
   assert.deepEqual(checked(plan,{limit:0}),[])
+  assert.deepEqual(checked(plan,{keepLocks:new Set(['0'])}),[])
+  assert.deepEqual(keys(checked(plan,{keepLocks:new Set(['1'])})),['0,3'])
+})
+
+test('keeping the middle of two conflicting pairs changes the proven minimum',()=>{
+  const plan=schedule(3,{0:'p',1:'p',2:'p'})
+  plan.minRest=1
+  assert.deepEqual(keys(checked(plan)),['1'])
+  const result=checked(plan,{keepLocks:new Set(['1'])})
+  assert.deepEqual(keys(result),['0,2'])
+  assert.equal(result[0].proven,true)
+  assert.deepEqual(result[0].assignments,{0:'q',1:'p',2:'q'})
+  assert.deepEqual(checked(plan,{keepLocks:new Set(['0','1'])}),[])
 })
 
 test('covering a free card can require releasing both neighboring locks together',()=>{
@@ -52,6 +68,7 @@ test('covering a free card can require releasing both neighboring locks together
   assert.deepEqual(r.ids,['0','2'])
   assert.equal(r.proven,true)
   assert.deepEqual(r.assignments,{0:'q',1:'p',2:'q'})
+  assert.deepEqual(checked(plan,{keepLocks:new Set(['2'])}),[])
 })
 
 test('releasing one lock cancels only the exceptions attached to it',()=>{
@@ -80,6 +97,7 @@ test('already feasible plans and invalid deck totals produce no suggestions',()=
   assert.deepEqual(checked(plan),[])
   plan.providers[0].quotas.a=0
   assert.deepEqual(keys(checked(plan)),['0'])
+  assert.deepEqual(checked(plan,{keepLocks:new Set(['0'])}),[])
   plan.providers[1].quotas.a=4
   assert.deepEqual(checked(plan),[])
   assert.deepEqual(checked(schedule(2,{})),[])
@@ -99,7 +117,7 @@ test('expired budgets stop and a smaller timed-out trial cannot prove minimality
 
 // Enumerate owners, not released subsets. Only locks whose owner changes
 // count, and a waiver can be used only by its original pair and owner.
-function exhaustive(plan) {
+function exhaustive(plan,keepLocks) {
   const {cards,providers}=plan
   const owner=[]
   let best=Infinity
@@ -108,6 +126,7 @@ function exhaustive(plan) {
     if (i<cards.length) {
       const c=cards[i]
       for (const {id} of providers) {
+        if (keepLocks.has(c.id) && plan.locks[c.id]!==id) continue
         if (plan.off.some(o=>o.provider===id && c.start<=o.end && c.end>=o.start)) continue
         let ok=true
         for (let j=0;j<i;j++) {
@@ -141,7 +160,7 @@ test('all minimum release sets agree with exhaustive small schedules',()=>{
   let seed=730
   const random=n=>{ seed=(Math.imul(1664525,seed)+1013904223)>>>0; return Math.floor(seed/2**32*n) }
   const team=['p','q','r']
-  let repaired=0
+  let repaired=0,protectedRepairs=0
   for (let i=0;i<160;i++) {
     const plan=schedule(4+random(3),{},team)
     plan.minRest=random(3)
@@ -158,11 +177,18 @@ test('all minimum release sets agree with exhaustive small schedules',()=>{
       }
     }
     if (random(2)) plan.providers[random(3)].quotas.b=random(3)
-    const expected=exhaustive(plan)
-    const results=checked(plan,{limit:64})
-    assert.deepEqual(keys(results),expected,'example '+i)
-    assert.ok(results.every(r=>r.proven))
-    if (results.length) repaired++
+    const ids=Object.keys(plan.locks)
+    const cases=[new Set(),...ids.map(id=>new Set([id]))]
+    if (ids.length>=3) cases.push(new Set(ids.filter((_,j)=>j%2===0)))
+    for (const keepLocks of cases) {
+      const expected=exhaustive(plan,keepLocks)
+      const results=checked(plan,{limit:64,keepLocks})
+      assert.deepEqual(keys(results),expected,'example '+i+' keeping '+[...keepLocks])
+      assert.ok(results.every(r=>r.proven))
+      if (!keepLocks.size && results.length) repaired++
+      if (keepLocks.size && results.length) protectedRepairs++
+    }
   }
   assert.ok(repaired>20)
+  assert.ok(protectedRepairs>20)
 })

@@ -707,7 +707,8 @@ function help() {
     <p>This project allows up to ${plural(searchBudget(plan).seconds,'second')} per shuffle. Set 1–300 seconds in Shift rules. The default is 5 seconds. You can cancel a search at any time. If time runs out, another shuffle may still find a schedule.</p>
     <p>Only configured shifts are covered. Check handoffs at both ends of the period, particularly partial blocks. This planner works in call nights, without clock times.</p>
     <h3>Review a conflict</h3>
-    <p>Choose Suggest changes on a draft or after a failed shuffle. Compare options, then check the individual changes you want. A partial selection is checked again before you apply it. Undo restores the original project. File → Conflict example lets you try it.</p>
+    <p>Choose Suggest changes on a draft or after a failed shuffle. Uncheck edits to preview just the changes you want. Choose Find another solution to protect unchecked locks and quotas and search again. Declining relief staff limits additional providers to the number you left checked.</p>
+    <p>Each search keeps your earlier decisions in this review. Back to choices lets you reconsider. Only applying a schedule or saving a draft changes your project. Undo restores it. Try File → Conflict example.</p>
     <h3>Keep a copy</h3>
     <p>The schedule stays in this tab. File → Save project includes all requests and locks. Exports include assignments only. Keep downloaded files private and avoid patient information.</p>
     ${btn('new','New schedule','plus')}</div>`);

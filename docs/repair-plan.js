@@ -1,5 +1,35 @@
 import {validate} from './model.js'
 
+// Decisions belong to one review, never to the saved project. A declined
+// quota protects that cell (including automatic), not just one proposed
+// number. Relief slots are interchangeable, so also cap the total additions.
+export function keepRejected(previous, proposed, rejected) {
+  const keepLocks=new Set(previous?.keepLocks)
+  const keepQuotas=new Set(previous?.keepQuotas)
+  const skipRelief=new Set(previous?.skipRelief)
+  let maxRelief=previous?.maxRelief ?? Infinity
+  for (const edit of rejected) {
+    if (edit.kind==='unlock') keepLocks.add(edit.card)
+    if (edit.kind==='quota') keepQuotas.add(edit.provider+'|'+edit.type)
+    if (edit.kind==='provider') skipRelief.add(edit.id)
+  }
+  if (rejected.some(c=>c.kind==='provider')) {
+    const allowed=proposed.filter(c=>c.kind==='provider' && !skipRelief.has(c.id)).length
+    maxRelief=Math.min(maxRelief,allowed)
+  }
+  return {keepLocks,keepQuotas,skipRelief,maxRelief}
+}
+
+export function respectsChoices(changes, {keepLocks,keepQuotas,skipRelief,maxRelief=Infinity}={}) {
+  let count=0
+  for (const c of changes) {
+    if (c.kind==='unlock' && keepLocks?.has(c.card)) return false
+    if (c.kind==='quota' && keepQuotas?.has(c.provider+'|'+c.type)) return false
+    if (c.kind==='provider' && (skipRelief?.has(c.id) || ++count>maxRelief)) return false
+  }
+  return true
+}
+
 // Only these edits are allowed in a repair. Rebuild every preview from the
 // original project so switching options or clearing a checkbox is reversible.
 export function changedPlan(plan, changes) {
