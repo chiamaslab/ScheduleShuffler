@@ -31,6 +31,10 @@ The references below identify the local source files that were reviewed. They ar
 
 The [repair search](docs/repair.js) runs in its own browser worker. It tests the original project first. A timeout leaves feasibility undecided. Only an infeasible original triggers a search for edits. Every option must pass the independent calendar audit after [applying exactly the listed changes](docs/repair-plan.js). Selecting a subset starts from the original draft and checks it again.
 
+The [initial settings](docs/repair-settings.js) are optional in version 1 project files. The `repairSettings` object stores a `noRelief` flag, protected lock IDs and protected provider/shift quota keys. Either list can instead hold `"all"`, which expands against the current project at each search. Project validation checks references. The search merges these settings with later rejections and enforces them again when applying edits. **No additional providers** sets the maximum number of additions to zero, including in mixed repairs.
+
+The solver checks protected counts against available cards. When a quota stays automatic, the largest possible share is bounded by the cards left after protected exact counts and the number of protected automatic entries. Adding relief staff can lower this ceiling. Excess locks may require a release alongside other changes. A protected zero removes that provider from consideration for that shift type even when other quotas can change.
+
 - [Lock releases](docs/repair-locks.js) are searched in increasing numbers. Leave, conflicting locks and unavailable cards force particular releases or a choice of releases. A capacity check discards combinations that cannot fill the remaining quotas. A timeout on a smaller combination precludes a minimum claim.
 - [Quota changes](docs/repair-quotas.js) count edited provider and shift type pairs. Capacity bounds rule out some smaller changes. When every count is exact and the totals add up, a transfer must change at least two cells. The search checks two-cell transfers before splitting a transfer across three cells. A three-cell minimum requires ruling out every two-cell transfer.
 - Staffing estimates use groups of mutually incompatible cards and the number of available providers. An endpoint of each approved exception is excluded from that bound. A window that needs extra providers can also require changes to existing zero quotas. A staffing minimum applies with locks fixed, with any quota minimum conditional on that staffing level.
@@ -39,9 +43,11 @@ The [repair search](docs/repair.js) runs in its own browser worker. It tests the
 
 For a protected lock, a short search also checks whether the existing team can cover up to 12 cards on either side. This check ignores all quotas and other unprotected locks. It permits any already authorized pair exception when the original owner covers both cards. Only complete failure under those more permissive conditions proves a local staffing shortage. A timeout is inconclusive.
 
+For schedules with a fixed roster and up to 14 cards, a fallback tries assigning owners directly when the targeted repair searches find nothing. It derives lock releases and quota edits together, keeping as many automatic entries as possible within one card of each other. The fallback stops at 30,000 visits or the remaining deadline. Only a completed search can rule out an assignment.
+
 The time limit and candidate limits bound this search. It can miss feasible combinations. A minimum label applies only within the stated category and protected settings and counts edits. The number of cards moved, the effect of a released holiday and the cost of an extra provider are different considerations. The coordinator chooses which edits to accept.
 
-The [review tests](tests/repair.test.js) cover partial acceptance, timeouts, staffing, automatic counts and mixed conflicts. [Lock tests](tests/repair-locks.test.js) and [quota tests](tests/repair-quotas.test.js) compare small calendars with exhaustive enumeration.
+The [review tests](tests/repair.test.js) cover partial acceptance, timeouts, staffing, automatic counts and mixed conflicts. [Settings tests](tests/repair-settings.test.js) cover saved protections, follow-up searches and project edits. [Constrained repair tests](tests/repair-constrained.test.js) exercise protected zeros, excess locks and changed automatic shares. [Lock tests](tests/repair-locks.test.js) and [quota tests](tests/repair-quotas.test.js) compare small calendars with exhaustive enumeration.
 
 ## Regression results
 

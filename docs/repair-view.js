@@ -1,4 +1,5 @@
-import {changedPlan,keepRejected,respectsChoices} from './repair-plan.js'
+import {changedPlan,keepRejected,repairProtections,respectsChoices} from './repair-plan.js'
+import {editRepairSettings} from './repair-settings.js'
 import {audit,searchBudget,day} from './model.js'
 import {icon} from './icons.js'
 
@@ -6,14 +7,14 @@ const titles = {
   locks:'Release locks', quotas:'Adjust quotas', staff:'Add relief staff', combined:'Release locks and adjust quotas'
 }
 const proof = {
-  locks:'Fewest lock releases with quotas fixed',
-  quotas:'Fewest quota edits with locks fixed',
+  locks:'Fewest permitted lock releases with quotas fixed',
+  quotas:'Fewest permitted quota edits with locks fixed',
   staff:'Minimum additional staff with locks fixed'
 }
 
 // The live project is read-only until Apply. Each revision checks the exact
 // selection in a fresh worker, discarding late answers from older selections.
-export function reviewRepairs({plan,cards,dialog,modal,esc,period,plural,apply}) {
+export function reviewRepairs({plan,cards,dialog,modal,esc,period,plural,apply,saveSettings}) {
   const $=s=>modal.querySelector(s)
   const budget=searchBudget(plan)
   const owner=id=>plan.providers.find(p=>p.id===id)
@@ -41,8 +42,15 @@ export function reviewRepairs({plan,cards,dialog,modal,esc,period,plural,apply})
     task.postMessage({plan:input,checkOnly,protections})
   }
   const dismiss='<button type="button" class="btn" data-action="close">Cancel</button>'
-  function protectionsPanel(keep) {
-    if (!keep) return ''
+  function configure() {
+    stop()
+    ready=null
+    editRepairSettings({plan,cards,dialog,modal,esc,period,saveSettings,find:next=>{
+      plan=next
+      search(repairProtections(plan),configure)
+    }})
+  }
+  function protectionsPanel(keep,back) {
     const lines=[]
     for (const id of keep.keepLocks) {
       const c=byCard.get(id)
@@ -55,17 +63,19 @@ export function reviewRepairs({plan,cards,dialog,modal,esc,period,plural,apply})
     }
     if (Number.isFinite(keep.maxRelief)) lines.push(keep.maxRelief ?
       'Allow at most '+plural(keep.maxRelief,'additional provider') : 'No additional providers')
-    return `<div id="repair-kept"><div class="between"><strong>${plural(lines.length,'protected setting')}</strong>
-      <button class="link" type="button" id="repair-back">Back to choices</button></div>
-      <ul>${lines.map(line=>`<li>${esc(line)}</li>`).join('')}</ul></div>`
+    const list=`<ul>${lines.map(line=>`<li>${esc(line)}</li>`).join('')}</ul>`
+    const link=`<button class="link" type="button" id="repair-back">${back===configure?'Edit settings':'Back to choices'}</button>`
+    if (!lines.length) return `<div class="between"><span>Standard repair settings</span>${link}</div>`
+    return `<div id="repair-kept"><div class="between"><strong>${plural(lines.length,'protected setting')}</strong>${link}</div>
+      ${lines.length>4?`<details><summary>Show protections</summary>${list}</details>`:list}</div>`
   }
   function search(keep,back) {
     ready=null
-    const title=keep?'Finding another solution':'Suggest changes'
-    const panel=protectionsPanel(keep)
+    const title=back===configure?'Suggest changes':'Finding another solution'
+    const panel=protectionsPanel(keep,back)
     dialog(title,`${panel}<p role="status">Checking locks, quotas and staffing for up to ${plural(budget.seconds,'second')}…</p>
       <p class="muted">Your calendar, time off and spacing rules stay fixed.</p>${dismiss}`)
-    if (back) $('#repair-back').onclick=back
+    $('#repair-back').onclick=back
     run(plan,false,result=>{
       if (result.status==='suggestions') return show(result,keep,back)
       if (result.status==='solved') {
@@ -76,13 +86,14 @@ export function reviewRepairs({plan,cards,dialog,modal,esc,period,plural,apply})
       }
       const text=result.status==='timeout'
         ? 'Search timed out. A solution may still exist. Try a longer search in Shift rules.'
-        : result.message || 'No verified option was found within this search. Review the locked shifts and provider counts, or increase the time limit in Shift rules.'
-      const heading=result.status==='blocked'?'Protected settings conflict':keep?'No alternative found':'Suggest changes'
-      dialog(heading,`${panel}<p id="repair-message" role="status">${esc(text)}</p>${dismiss}`)
-      if (back) $('#repair-back').onclick=back
+        : result.message || 'No verified option was found within this search. Other repairs may exist. Review the settings or increase the time limit in Shift rules.'
+      const heading=result.status==='blocked'?'Protected settings conflict':'No alternative found'
+      const reason=result.status==='unknown' && result.reason?`<p class="repair-reason">${esc(result.reason)}</p>`:''
+      dialog(heading,`${panel}${reason}<p id="repair-message" role="status">${esc(text)}</p>${dismiss}`)
+      $('#repair-back').onclick=back
     },keep)
   }
-  search()
+  configure()
   function describe(c) {
     if (c.kind==='provider') return [`Add ${c.name}`,'Placeholder · confirm availability before using this schedule.']
     if (c.kind==='quota') {
@@ -104,7 +115,7 @@ export function reviewRepairs({plan,cards,dialog,modal,esc,period,plural,apply})
       const dates=o.scope==='locks' ? ' · '+o.changes.map(c=>byCard.get(c.card).start).join(', ') : ''
       return `${i+1}. ${title} · ${plural(o.changes.length,'change')}${dates}`
     })
-    dialog(keep?'Alternative changes':'Suggested changes',`${protectionsPanel(keep)}
+    dialog(back===configure?'Suggested changes':'Alternative changes',`${protectionsPanel(keep,back)}
       <p class="repair-reason">${esc(reason)}</p>
       <label ${options.length===1?'hidden':''}>Compare verified options
        <select id="repair-option">${names.map((name,i)=>`<option value="${i}">${esc(name)}</option>`).join('')}</select></label>

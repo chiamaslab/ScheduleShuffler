@@ -54,15 +54,29 @@ Use **Shift rules → Search limit (seconds)** to allow 1–300 whole seconds fo
 
 If a search times out, try a longer limit or another shuffle. The solver stops early when it finishes. Select **Cancel** to stop the current attempt and keep your previous calendar. A **No solution** message means the solver found a conflict or exhausted the search. More time cannot resolve that result.
 
+### Set limits before a repair search
+
+Open **Shift deck → Repair settings** at any time between shuffles. On a draft, **Suggest changes** opens the same settings before the first search. The app always preserves the dates, duties, time off and spacing rules.
+
+| Setting | What stays fixed |
+| --- | --- |
+| **No additional providers** | Every proposed assignment must go to someone already on the roster. This applies to follow-up searches too. |
+| **Protect all locked shifts** | Every preassigned shift keeps its provider. To keep just a holiday or other selected shifts, expand **Choose individually**. **Protect exception pairs** selects both locks of every approved spacing exception. |
+| **Protect all quotas** | Exact counts remain exact, including zeros. Automatic quotas stay automatic and share the remaining cards. Expand **Choose individually** to select particular provider and shift combinations, or use **Protect zero quotas** to keep current exclusions. |
+
+**Save settings** keeps the choices with the project without changing existing assignments. **Find suggestions** tries them before saving. Applying a repair also saves the initial settings. **Cancel** discards unsaved choices. Use **File → Save project** to keep a copy for later.
+
+The two **Protect all** controls also cover future locks or quota entries. Individual selections follow provider and shift IDs through renames and disappear when you remove the corresponding lock, provider or shift type. The protections govern suggested changes. You can still edit the schedule yourself. Older projects open with all three settings off.
+
 ### Review suggested changes
 
-Try **File → Conflict example**, then **Suggest changes**. You can also start from **Shift deck** on any unassigned draft. The app first checks whether the original rules work. If they do, you can use the schedule unchanged.
+Try **File → Conflict example → Suggest changes**. Check **No additional providers**, choose a lock to keep and select **Find suggestions**. The app first checks whether the original rules work. If they do, you can use the schedule unchanged.
 
 1. Compare the verified options. One change means releasing one locked card, editing one provider’s quota for one shift type, or adding one relief provider. A released card stays on the calendar. Check who would cover it and any linked spacing exceptions that would disappear.
 2. Review the provider totals. Changing a zero quota can make someone eligible for a shift. Relief providers are placeholders with no time off entered. Confirm skills and availability before using the roster.
 3. Uncheck edits to preview just the remaining changes. Choose **Find another solution** to keep the unchecked locks and quota settings as they were in the original draft. A protected automatic quota still shares the remaining work. Declining one of two relief providers caps additions at one. The other checked changes remain optional in the new search.
 4. Repeat as needed. Each search lists the settings protected so far. **Back to choices** lets you reconsider your last decision. A conflict message explains known impossibilities, such as keeping someone locked on a vacation day. A search that runs out of time can be tried again.
-5. **Apply & schedule** uses the checked edits and verified assignments. You can also **Save edits to draft** if there is no verified schedule. **Undo** restores the previous project. Protection choices last for this review. Cancel closes it without changing the project.
+5. **Apply & schedule** uses the checked edits and verified assignments. You can also **Save edits to draft** if there is no verified schedule. **Undo** restores the previous project. Rejections made during the review last only for that review. To protect an assignment or quota in future reviews, use **Repair settings**.
 
 Dates, duties, time off and spacing rules stay fixed. A minimum applies to the stated type of repair, such as the fewest locks released with all quotas fixed. Other choices are labeled when the minimum is unknown. The search uses the project’s time limit and may miss alternatives. The preview checks feasibility. If **Maximize** is on, shuffle again after applying to optimize spacing.
 

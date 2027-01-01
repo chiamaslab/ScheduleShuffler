@@ -2,6 +2,8 @@ import {buildCards, validate, sample, mixedSample, deck, audit, presets, date, d
 import {parseRequests, scheduleCSV, scheduleICS} from './exchange.js';
 import {icon} from './icons.js';
 import {reviewRepairs} from './repair-view.js';
+import {editRepairSettings} from './repair-settings.js';
+import {withRepairSettings} from './repair-plan.js';
 
 const $ = selector => document.querySelector(selector);
 const all = selector => Array.from(document.querySelectorAll(selector));
@@ -64,7 +66,8 @@ function setPlan(next,{reset=false, solve=false, undo=false}={}) {
   if (solve) shuffle();
 }
 function edit(changes,auto=true) {
-  const next = {...plan,...changes,assignments:{},demo:false};
+  let next = {...plan,...changes,assignments:{},demo:false};
+  if (next.repairSettings) next=withRepairSettings(next,next.repairSettings);
   next.exceptions = (next.exceptions||[]).filter(e=>next.locks[e.a]===e.provider && next.locks[e.b]===e.provider);
   // Keep valid assignments for edits like a name change or locking a current card.
   try {
@@ -200,9 +203,16 @@ function render() {
       <hr><button data-action="setup" class="link rule">${icon('sliders')}${plural(plan.minRest,'night')} off required${plan.maximize?' · Maximize':''}</button>
       <button data-action="blocks" class="link rule">${icon('layers')}Custom blocks (${plan.blocks?.length||0})</button>
       <button data-action="exceptions" class="link rule">${icon('lock')}Lock exceptions (${waived})</button>
+      ${!job ? `<button data-action="repair-settings" class="link rule">${icon('shield')}Repair settings${plan.repairSettings?.noRelief?' · Current team only':''}</button>` : ''}
       ${!job && !filled ? `<button data-action="suggest" class="link rule">${icon('sliders')}Suggest changes</button>` : ''}`;
 }
 
+function saveSettings(next) {
+  const draft=!Object.keys(plan.assignments).length;
+  setPlan(next);
+  if (draft) problem('Repair settings saved. Review suggestions when ready.',true);
+  else toast('Repair settings saved with this project.');
+}
 function dialog(title,body,save='',action=null,wide=false) {
   modal.className=wide?'wide':'';
   modal.innerHTML=`<form autocomplete="off">
@@ -707,8 +717,9 @@ function help() {
     <p>This project allows up to ${plural(searchBudget(plan).seconds,'second')} per shuffle. Set 1–300 seconds in Shift rules. The default is 5 seconds. You can cancel a search at any time. If time runs out, another shuffle may still find a schedule.</p>
     <p>Only configured shifts are covered. Check handoffs at both ends of the period, particularly partial blocks. This planner works in call nights, without clock times.</p>
     <h3>Review a conflict</h3>
-    <p>Choose Suggest changes on a draft or after a failed shuffle. Uncheck edits to preview just the changes you want. Choose Find another solution to protect unchecked locks and quotas and search again. Declining relief staff limits additional providers to the number you left checked.</p>
-    <p>Each search keeps your earlier decisions in this review. Back to choices lets you reconsider. Only applying a schedule or saving a draft changes your project. Undo restores it. Try File → Conflict example.</p>
+    <p>Choose Shift deck → Repair settings, or Suggest changes on a draft. Select No additional providers to use just your current roster. Protect all locked shifts or quotas, or choose individual ones. Protect both locks to preserve a spacing exception. Automatic quotas keep sharing the remaining work.</p>
+    <p>Save settings keeps your choices with the project. Find suggestions tries them first. Uncheck edits to preview just the remaining changes. Choose Find another solution to protect unchecked locks and quotas and search again. Declining relief staff caps additions at the number left checked.</p>
+    <p>Back to choices lets you reconsider. Applying a repair saves your initial settings. Further rejections last for this review. Undo restores the previous project. Try File → Conflict example.</p>
     <h3>Keep a copy</h3>
     <p>The schedule stays in this tab. File → Save project includes all requests and locks. Exports include assignments only. Keep downloaded files private and avoid patient information.</p>
     ${btn('new','New schedule','plus')}</div>`);
@@ -736,8 +747,11 @@ document.addEventListener('click',event=>{
         }
         return requestsDialog(iso);
       case 'shuffle': return shuffle();
+      case 'repair-settings':
+        if (!job) return editRepairSettings({plan,cards,dialog,modal,esc,period,saveSettings});
+        return;
       case 'suggest':
-        if (!job) return reviewRepairs({plan,cards,dialog,modal,esc,period,plural,apply:next=>{
+        if (!job) return reviewRepairs({plan,cards,dialog,modal,esc,period,plural,saveSettings,apply:next=>{
           setPlan(next);
           if (Object.keys(next.assignments).length) toast('Schedule verified and applied. Undo restores the previous project.');
           else problem('Selected changes saved to the draft. More changes may be needed.',true);

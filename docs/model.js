@@ -210,6 +210,15 @@ export function validate(plan) {
     check(record(map) && Object.entries(map).every(([c,p]) => ids.has(c) && providers.has(p)),
       'An assignment refers to an unknown shift or provider.');
   }
+  if (plan.repairSettings!==undefined) {
+    const s=plan.repairSettings
+    const valid=(items,keys)=>items==='all' || (Array.isArray(items) && items.length<=keys.size &&
+      new Set(items).size===items.length && items.every(key=>keys.has(key)))
+    const cells=new Set(plan.providers.flatMap(p=>plan.types.map(t=>p.id+'|'+t.id)))
+    check(record(s) && typeof s.noRelief==='boolean' &&
+      valid(s.locks,new Set(Object.keys(plan.locks))) && valid(s.quotas,cells),
+      'Check the protected locks, provider quotas and staffing rule in repair settings.')
+  }
   exceptionKeys(plan,cards);
   if (Object.keys(plan.assignments).length) audit(plan, cards, plan.assignments);
   return cards;

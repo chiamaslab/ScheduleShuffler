@@ -1,6 +1,6 @@
 import {day, deck, overlaps, searchBudget, validate, audit, conflict, exceptionKeys, pairKey} from './model.js'
 import {solve} from './solver.js'
-import {changedPlan, respectsChoices} from './repair-plan.js'
+import {changedPlan, repairProtections, respectsChoices} from './repair-plan.js'
 import {lockRepairs} from './repair-locks.js'
 import {quotaRepairs} from './repair-quotas.js'
 
@@ -128,7 +128,7 @@ function rebalance(plan,cards,deadline,originalCount,keepQuotas) {
 
 // Every pair in one of these windows conflicts. Exclude an endpoint of
 // each approved exception so a pair sharing a provider never counts twice.
-function staffingBound(plan,cards) {
+function staffingBound(plan,cards,protectedCaps) {
   const leave=plan.providers.map(p=>plan.off.filter(o=>o.provider===p.id))
   const excluded=new Set((plan.exceptions||[]).map(e=>e.b))
   const active=[], byType=new Map()
@@ -140,6 +140,7 @@ function staffingBound(plan,cards) {
       let present=false
       for (const c of window) {
         if (absences.some(o=>overlaps(c,o))) continue
+        if (protectedCaps.get(plan.providers[i].id+'|'+c.type)===0) continue
         present=true
         if (plan.providers[i].quotas[c.type]!==0) {eligible++; break}
       }
@@ -205,18 +206,46 @@ function needsRelief(plan,cards,keepLocks,waived,deadline) {
   return false
 }
 
-// Leave and mutually incompatible locks cannot be repaired by changing
-// quotas or hiring staff. For mixed conflicts try a few ways to cover
-// every incompatible pair. Only the dedicated lock search proves a minimum.
-function releaseChoices(plan,cards,deadline,keepLocks) {
+// Try several ways to release excess locks without counting a release for
+// leave or a spacing conflict twice. The dedicated lock search handles
+// proofs of minimality. Mixed repairs only need a few candidate sets.
+function releaseExcess(choice,group,cap,keepLocks) {
+  const remaining=group.filter(id=>!choice.has(id))
+  const excess=remaining.length-cap
+  if (excess<=0) return [choice]
+  const allowed=remaining.filter(id=>!keepLocks.has(id))
+  const options=[]
+  function pick(first,left) {
+    if (!left) {
+      options.push(new Set(choice))
+      return
+    }
+    for (let i=first;i<=allowed.length-left && options.length<6;i++) {
+      choice.add(allowed[i])
+      pick(i+1,left-1)
+      choice.delete(allowed[i])
+    }
+  }
+  pick(0,excess)
+  return options
+}
+
+function releaseChoices(plan,cards,deadline,keepLocks,protectedCaps) {
   const waived=exceptionKeys(plan,cards)
   const mandatory=[], pins=[], pairs=[]
+  const groups=new Map()
   for (const c of cards) {
     const p=plan.locks[c.id]
     if (!p) continue
-    if (plan.off.some(o=>o.provider===p && overlaps(c,o))) {
+    const key=p+'|'+c.type
+    if (protectedCaps.get(key)===0 || plan.off.some(o=>o.provider===p && overlaps(c,o))) {
+      if (keepLocks.has(c.id)) return []
       mandatory.push(unlock(c.id))
       continue
+    }
+    if (protectedCaps.has(key)) {
+      if (!groups.has(key)) groups.set(key,[])
+      groups.get(key).push(c.id)
     }
     if (performance.now()>=deadline) return []
     for (const other of pins) {
@@ -233,6 +262,12 @@ function releaseChoices(plan,cards,deadline,keepLocks) {
     choices=choices.flatMap(s=>s.has(a)||s.has(b)?[s]:allowed.map(id=>new Set(s).add(id)))
       .sort((a,b)=>a.size-b.size).slice(0,6)
   }
+  for (const [key,group] of groups) {
+    if (performance.now()>=deadline) return []
+    const cap=protectedCaps.get(key)
+    if (group.length>cap) choices=choices.flatMap(s=>releaseExcess(s,group,cap,keepLocks))
+      .sort((a,b)=>a.size-b.size).slice(0,6)
+  }
   return choices.map(s=>[...mandatory,...Array.from(s,unlock)])
 }
 
@@ -247,25 +282,87 @@ function relief(plan,count,skipRelief) {
   return changes
 }
 
+// On short fixed-roster drafts a lock may be individually valid but still
+// need to move together with a quota. If the targeted searches found
+// nothing, enumerate owners and derive the least edits for each roster.
+function smallRoster(plan,cards,keepLocks,keepQuotas,waived,deadline) {
+  if (cards.length>14) return
+  const {providers,locks,types}=plan
+  const totals=providers.map(()=>Object.fromEntries(types.map(t=>[t.id,0])))
+  const domains=cards.map(c=>providers.flatMap(({id},i)=>{
+    if (keepLocks.has(c.id) && locks[c.id]!==id) return []
+    if (plan.off.some(o=>o.provider===id && overlaps(c,o))) return []
+    return [i]
+  }))
+  const edges=cards.map((c,i)=>cards.slice(0,i).filter(b=>conflict(plan,c,b)))
+  const assignments={}, moves=[]
+  let best,visits=0,complete=true
+  function checkCounts() {
+    const changes=moves.slice()
+    for (const {id:type} of types) {
+      const automatic=[]
+      for (const [i,p] of providers.entries()) {
+        const value=totals[i][type], fixed=keepQuotas.has(p.id+'|'+type)
+        if (p.quotas[type]==null) automatic.push({provider:p.id,value,fixed})
+        else if (p.quotas[type]!==value) {
+          if (fixed) return
+          changes.push(quota({provider:p.id,type,value}))
+        }
+      }
+      // Automatic counts must all fit two adjacent values. Keep the
+      // largest such group containing every protected automatic entry.
+      let edit
+      for (const {value:low} of automatic) {
+        const outside=automatic.filter(a=>a.value<low || a.value>low+1)
+        if (!outside.some(a=>a.fixed) && (!edit || outside.length<edit.length)) edit=outside
+      }
+      if (automatic.length && !edit) return
+      for (const a of edit || []) changes.push(quota({...a,type}))
+    }
+    if (!changes.length || (best && best.changes.length<=changes.length)) return
+    const scope=!moves.length?'quotas':moves.length===changes.length?'locks':'combined'
+    best={scope,changes,assignments:{...assignments}}
+  }
+  function visit(i) {
+    if (best && moves.length>=best.changes.length) return
+    if (++visits>30000 || performance.now()>=deadline) {complete=false;return}
+    if (i===cards.length) return checkCounts()
+    const c=cards[i]
+    for (const j of domains[i]) {
+      const p=providers[j].id
+      if (edges[i].some(b=>assignments[b.id]===p &&
+        !(locks[c.id]===p && waived.has(pairKey(b.id,c.id))))) continue
+      const release=locks[c.id] && locks[c.id]!==p
+      if (release) moves.push(unlock(c.id))
+      assignments[c.id]=p
+      totals[j][c.type]++
+      visit(i+1)
+      totals[j][c.type]--
+      if (release) moves.pop()
+      if (!complete) break
+    }
+  }
+  visit(0)
+  return {best,complete}
+}
+
 // A suggestion is a verified witness under a specific class of edits.
 // These searches never change dates, coverage, leave, or spacing rules.
-export function suggestChanges(plan, {timeoutMs=searchBudget(plan).timeoutMs, keepLocks=new Set(),
-  keepQuotas=new Set(), maxRelief=Infinity, skipRelief=new Set()}={}) {
+export function suggestChanges(plan, {timeoutMs=searchBudget(plan).timeoutMs, ...choicesInput}={}) {
   const deadline=performance.now()+timeoutMs
   const cards=validate(plan)
+  const {keepLocks,keepQuotas,maxRelief,skipRelief}=repairProtections(plan,choicesInput)
   const options=[]
   const original=feasible(plan,cards,deadline,timeoutMs)
   if (original.status!=='infeasible') {
     return {status:original.status,assignments:original.assignments,options}
   }
   let reason=original.message
-  let {extra,missing}=staffingBound(plan,cards)
   const blocked=message=>({status:'blocked',message,options})
-  if (extra>maxRelief) {
-    const limit=maxRelief===0?'You ruled out relief staff.':`You allowed at most ${maxRelief}.`
-    return blocked(`Coverage and spacing require at least ${extra} additional provider${extra===1?'':'s'} with the current availability. ${limit}`)
-  }
-  const kept=cards.filter(c=>keepLocks.has(c.id))
+  const canUnlock=Object.keys(plan.locks).some(id=>!keepLocks.has(id))
+  const staffLimit=Math.min(maxRelief,40-plan.providers.length)
+  const noStaff=maxRelief===0?'You ruled out relief staff.':'The team already has 40 providers.'
+  const kept=cards.filter(c=>plan.locks[c.id] && keepLocks.has(c.id))
   const waived=exceptionKeys(plan,cards)
   for (const [i,c] of kept.entries()) {
     const id=plan.locks[c.id]
@@ -279,21 +376,52 @@ export function suggestChanges(plan, {timeoutMs=searchBudget(plan).timeoutMs, ke
       }
     }
   }
+  const protectedCaps=new Map(), automaticLocks=[]
+  let canEditQuotas=false, staffNeeded=false, allCardsFixed=true
   for (const {id,name} of plan.types) {
     const group=cards.filter(c=>c.type===id)
-    let total=0
-    for (const p of plan.providers) {
-      if (!keepQuotas.has(p.id+'|'+id) || p.quotas[id]==null) continue
-      total+=p.quotas[id]
-      if (kept.filter(c=>c.type===id && plan.locks[c.id]===p.id).length>p.quotas[id]) {
+    const protectedPeople=plan.providers.filter(p=>keepQuotas.has(p.id+'|'+id))
+    const automatic=protectedPeople.filter(p=>p.quotas[id]==null).length
+    const total=protectedPeople.reduce((n,p)=>n+(p.quotas[id]??0),0)
+    if (total>group.length) return blocked(`The protected ${name} quotas require ${total} cards, but there are only ${group.length}.`)
+    if (total<group.length) allCardsFixed=false
+    if (protectedPeople.length<plan.providers.length) canEditQuotas=true
+    else if (!automatic && total<group.length) {
+      if (!staffLimit) return blocked(`The protected ${name} quotas cover only ${total} of ${group.length} cards. ${noStaff}`)
+      staffNeeded=true
+    }
+    // Other quotas could shrink to zero. Even then, each protected
+    // automatic entry gets at most the ceiling of its remaining share.
+    for (const p of protectedPeople) {
+      const cap=p.quotas[id]??Math.ceil((group.length-total)/automatic)
+      protectedCaps.set(p.id+'|'+id,cap)
+      if (p.quotas[id]==null && group.some(c=>plan.locks[c.id]===p.id)) {
+        automaticLocks.push({key:p.id+'|'+id,remaining:group.length-total,automatic})
+      }
+      if (kept.filter(c=>c.type===id && plan.locks[c.id]===p.id).length>cap) {
         return blocked(`The locks you kept exceed the protected ${name} quota for ${p.name}.`)
       }
+      if (p.quotas[id]>0) {
+        const off=plan.off.filter(o=>o.provider===p.id)
+        const available=group.filter(c=>(!keepLocks.has(c.id) || plan.locks[c.id]===p.id) &&
+          !off.some(o=>overlaps(c,o))).length
+        if (available<cap) return blocked(`${p.name} needs ${cap} protected ${name} cards, but time off and protected locks leave only ${available} available.`)
+      }
     }
-    if (total>group.length) return blocked(`The protected ${name} quotas require ${total} cards, but there are only ${group.length}.`)
+  }
+  if (!canUnlock && !canEditQuotas) {
+    if (!staffLimit) return blocked(`All locks and quotas are protected. ${noStaff} No changes are available.`)
+    if (allCardsFixed) return blocked('All locks and quotas are protected. The existing quotas leave no cards for relief staff.')
+  }
+  let {extra,missing}=staffingBound(plan,cards,protectedCaps)
+  if (staffNeeded) extra=Math.max(extra,1)
+  if (extra>staffLimit) {
+    const limit=!staffLimit?noStaff:`At most ${staffLimit} can be added.`
+    return blocked(`Coverage and spacing require at least ${extra} additional provider${extra===1?'':'s'} with the current availability and protected quotas. ${limit}`)
   }
   if (!extra && kept.length && needsRelief(plan,cards,keepLocks,waived,Math.min(deadline,performance.now()+60))) {
     reason='The current team cannot cover the shifts around the protected locks while honoring time off and spacing, even with flexible quotas.'
-    if (maxRelief===0) return blocked(reason+' You ruled out relief staff.')
+    if (!staffLimit) return blocked(reason+' '+noStaff)
     extra=1
   }
   const seen=new Set()
@@ -312,6 +440,7 @@ export function suggestChanges(plan, {timeoutMs=searchBudget(plan).timeoutMs, ke
       proven:!!answer.proven,balanced:!!answer.balanced})
   }
   function counts(base,initial,scope,until,canProve) {
+    if (!canEditQuotas) return
     const totals=deck(base.types,base.providers,cards)
     function include(r) {
       if (scope==='quotas' && r.expanded) compareRelief=true
@@ -338,23 +467,43 @@ export function suggestChanges(plan, {timeoutMs=searchBudget(plan).timeoutMs, ke
     }
   }
   const badTotals=deck(plan.types,plan.providers,cards).some(t=>t.error)
-  if (!extra && !badTotals && Object.keys(plan.locks).length) {
+  if (!extra && !badTotals && canUnlock) {
     const until=performance.now()+0.5*(deadline-performance.now())
     for (const r of lockRepairs(plan,cards,{deadline:until,limit:3,keepLocks})) {
       add('locks',r.ids.map(unlock),r)
     }
   }
-  const choices=releaseChoices(plan,cards,deadline,keepLocks)
-  if (!extra) {
+  let choices=canUnlock?releaseChoices(plan,cards,deadline,keepLocks,protectedCaps):[[]]
+  if (!extra && canEditQuotas) {
     for (const edits of choices) {
       if (performance.now()>=deadline || (edits.length && options.length)) break
       const base=edits.length?changedPlan(plan,edits):plan
       counts(base,edits,edits.length?'combined':'quotas',deadline,!edits.length)
     }
   }
+  if (!options.length && !extra && !staffLimit && performance.now()<deadline) {
+    const trial=smallRoster(plan,cards,keepLocks,keepQuotas,waived,deadline)
+    if (trial?.best) {
+      const {scope,changes,assignments}=trial.best
+      add(scope,changes,{assignments,proven:trial.complete && scope!=='combined'})
+    } else if (trial?.complete) {
+      return blocked('No assignment of the current providers can cover every shift with these settings, time off and spacing rules.')
+    }
+  }
   // Compare a single relief slot with widespread changes across shift types.
-  const limit=Math.min(maxRelief,40-plan.providers.length,compareRelief?1:Infinity)
+  const limit=allCardsFixed?0:Math.min(staffLimit,compareRelief?1:Infinity)
   for (let count=Math.max(1,extra); (!options.length || compareRelief) && count<=limit && performance.now()<deadline; count++) {
+    // Relief providers join the automatic pool. A lock that fit the old
+    // share may have to be released before this larger team can cover it.
+    let changed=false
+    for (const {key,remaining,automatic} of automaticLocks) {
+      const cap=Math.ceil(remaining/(automatic+count))
+      if (cap===protectedCaps.get(key)) continue
+      protectedCaps.set(key,cap)
+      changed=true
+    }
+    if (changed) choices=releaseChoices(plan,cards,deadline,keepLocks,protectedCaps)
+    if (!choices.length) break
     const before=options.length
     for (const releases of choices) {
       if (performance.now()>=deadline) break
