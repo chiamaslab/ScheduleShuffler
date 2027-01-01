@@ -6,9 +6,9 @@
 
 I wrote the first version around 2009 to schedule GI fellows for call. Later I used it in private practice. Each shift was a card with a provider’s name on it. On a bad run, I’d start several copies on my Mac and hope one of them shuffled the deck into a working calendar.
 
-This version keeps the cards. It counts them from your calendar, fills the hardest shifts first, and checks every assignment before you can export.
+This version keeps the cards. It counts them from your calendar, fills the hardest shifts first, and checks every assignment before you can export. [Run it on GitHub Pages](https://chiamaslab.github.io/ScheduleShuffler/) in a modern browser without an account or an install. Try **File → Mixed weeks example** to see a full week and two separately locked half weeks side by side.
 
-[![Example quarter with a locked New Year's weekend, individual night calls and provider card counts](docs/preview.png)](https://chiamaslab.github.io/ScheduleShuffler/)
+[![Example calendar with split weeks, a locked full week and provider totals for cards and nights](docs/preview.png)](https://chiamaslab.github.io/ScheduleShuffler/)
 
 ## Build a schedule
 
@@ -27,12 +27,26 @@ This version keeps the cards. It counts them from your calendar, fills the harde
 | Nightly + weekends | Individual Monday–Thursday nights and one Friday–Sunday block |
 | Fellowship | Individual Sunday–Thursday nights and a Friday–Saturday pair. Weekend starts must be at least 21 days apart. |
 | Split week | One Monday–Thursday block and one Friday–Sunday block |
+| Alternating | A split week followed by a full week, repeating |
 | Full week | One Monday–Sunday block |
+| Two weeks | One 14-night assignment |
 | Single nights | Seven separate cards per week |
+
+### Mix blocks and lock exceptions
+
+For a regular rotation, open **Shift rules** and turn on **Two-week pattern** for each alternating type. Week A begins on the Monday of the week containing the first call night. Moving the first night into a different week reanchors the cycle. Choose start days in week A, week B, or both. A weekly type still runs every week.
+
+For a one-off change, start with **Split week**. Click the first night of a holiday week and choose **Make custom block**, or use **Add block**. Enter 1–14 nights, choose which type to count it under, and check the recurring types it replaces. A seven-night block replacing both halves counts as one card. For a parallel service, leave that service unchecked. Portions before and after the replacement remain separate cards. The preview shows the new counts. Click a block to edit it or restore the recurring pattern.
+
+Drag a provider onto the block to lock it. If separate cards must stay separate, lock both and review any spacing conflict. An exception covers just the approved pair for that provider. Unlocking or reassigning either card clears it. Time off, overlaps and quotas always apply. Review or remove approvals under **Shift deck → Lock exceptions**. The example uses a single custom card in January and two adjacent locked cards in February.
+
+Provider totals show both **cards and nights**. Automatic sharing balances cards within each type. If long and short duties should be distributed separately, give them different types. Check exact quotas after changing the deck.
+
+### Rest and repeat rules
 
 **Minimum nights off** counts whole nights after the last call night. If call ends Sunday and the minimum is two, Wednesday is the earliest next call. **Repeat after** adds a minimum distance in days between starts of cards of the same type. For two intervening weekends, enter 21 days on the weekend type.
 
-**Maximize time between shifts** tries to make the shortest break in the whole schedule as long as possible. The solver keeps all hard rules in effect. If it finds a valid schedule but runs out of time while improving it, the app reports that the spacing might still improve.
+**Maximize time between shifts** makes the shortest break as long as possible, excluding approved pairs. The calendar reports the actual shortest break and, when applicable, the shortest break outside exceptions. If the solver finds a valid schedule but runs out of time while improving it, the app reports that the spacing might still improve.
 
 ## Collect time off
 
@@ -59,7 +73,7 @@ With a provider selected, a date or a range such as `2027-02-01 to 2027-02-05` w
 
 - The app runs in the browser. Its code makes no requests to upload schedules or time off. The tab uses session storage where available. Save an editable project before closing it. Project files contain names, requests and assignments in plain text. Keep them private and leave patient information out.
 - Dates represent **call nights**. A block crossing the start or end is clipped to the selected period and counts once. Review handoffs, exact hours, availability on the following morning, and rest across schedule boundaries separately. A schedule covers the shifts you defined. Custom patterns may intentionally leave some dates open.
-- Limits are 40 providers, 16 shift types, 730 nights, 1,200 cards and 5,000 time-off ranges. One type can have multiple weekly starts and a block length of one to seven nights.
+- Limits are 40 providers, 16 shift types, 730 nights, 1,200 cards and 5,000 time-off ranges. Recurring cards can span up to the length of their cycle, either 7 or 14 nights. A custom block can span 1–14 nights.
 - The browser project format is separate from the historical Python and YAML files. The original files contained personal scheduling data and remain outside this repository.
 
 ## Run locally

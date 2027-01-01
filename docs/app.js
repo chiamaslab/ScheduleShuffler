@@ -1,4 +1,4 @@
-import {buildCards, validate, sample, deck, audit, presets, date, day, days, weekday, conflict} from './model.js';
+import {buildCards, validate, sample, mixedSample, deck, audit, presets, date, day, days, weekday, conflict, overlaps, pairKey} from './model.js';
 import {parseRequests, scheduleCSV, scheduleICS} from './exchange.js';
 import {icon} from './icons.js';
 
@@ -17,7 +17,7 @@ const initial = name => name.trim().split(/\s+/).map(s => s[0]).slice(0,2).join(
 const provider = id => plan.providers.find(p=>p.id===id);
 const shade = id => 'tone'+(plan.providers.findIndex(p=>p.id===id)%10);
 const badge = p => `<span class="avatar ${shade(p.id)}">${esc(initial(p.name))}</span>`;
-const shiftIcon = t => t.starts.every(d=>d>=4) ? 'sun' : t.span===1 ? 'moon' : 'layers';
+const shiftIcon = t => t.manual ? 'layers' : t.starts.every(d=>d%7>=4) ? 'sun' : t.span===1 ? 'moon' : 'layers';
 const storageKey = 'ScheduleShuffler.tab.v1';
 const history = [];
 let plan, month, cards, totals, filter, job, toastTimer;
@@ -60,11 +60,12 @@ function setPlan(next,{reset=false, solve=false, undo=false}={}) {
 }
 function edit(changes,auto=true) {
   const next = {...plan,...changes,assignments:{},demo:false};
+  next.exceptions = (next.exceptions||[]).filter(e=>next.locks[e.a]===e.provider && next.locks[e.b]===e.provider);
   // Keep valid assignments for edits like a name change or locking a current card.
   try {
     const current = {...next,assignments:plan.assignments};
     validate(current);
-    if (plan.maximize === next.maximize) next.assignments = current.assignments;
+    if (!next.maximize && !plan.maximize) next.assignments = current.assignments;
   } catch { /* Changed constraints require a fresh schedule. */ }
   setPlan(next,{solve:auto && !Object.keys(next.assignments).length});
 }
@@ -86,7 +87,7 @@ function shuffle(example=false) {
         plan = {...plan,assignments:result.assignments};
         saveSession();
         lastStatus = plan.maximize ? (result.optimal ? 'Best possible spacing' : 'Time limit reached, spacing may improve') : '';
-        if (!example) toast([result.message,gap == null?'':plural(gap,'night')+' off or more.'].join(' '));
+        if (!example) toast([result.message,gap == null?'':plural(gap,'night')+' off or more'+(plan.exceptions?.length?' outside exceptions':'')+'.'].join(' '));
       } catch (err) { problem('Schedule failed verification. '+err.message); }
     } else {
       problem((result.status==='infeasible'?'No solution. ':'')+result.message);
@@ -143,11 +144,13 @@ function render() {
       for (const c of shifts) {
         const id = owned[c.id], p = provider(id), locked = plan.locks[c.id];
         const t = totals.find(t=>t.id===c.type);
+        const label = c.label==='Weeknight block' && c.start!==c.end
+          ? days[weekday(day(c.start))]+'–'+days[weekday(day(c.end))] : c.label;
         const tip = (p?p.name:'Unassigned')+' · '+c.label+' · '+period(c)+(locked?' · Locked':'');
         body += `<button class="card ${p?shade(id):'empty'} ${filter&&filter!==id?'fade':''}" data-action="assign"
           data-card="${c.id}" data-date="${iso}" title="${esc(tip)}" aria-label="${esc(tip)}">
           <span class="who"><span>${p?esc(p.name):'Assign'}</span>${locked?icon('lock'):''}</span>
-          <span class="shift">${icon(shiftIcon(t))}<span>${esc(c.label)}</span></span>
+          <span class="shift">${icon(c.blockId?'layers':shiftIcon(t))}<span>${esc(label)}</span>${c.end!==c.start?`<small>${day(iso)-day(c.start)+1}/${day(c.end)-day(c.start)+1}</small>`:''}</span>
           <span class="compact">${p?esc(initial(p.name)):'+'}${locked?icon('lock'):''}</span></button>`;
       }
     }
@@ -155,28 +158,36 @@ function render() {
   }
   $('#grid').innerHTML=body;
   const gap = filled ? audit(plan,cards,owned) : null;
+  const waived = plan.exceptions?.length||0;
+  const pairs = lockedPairs(plan.locks);
+  const shortest = waived ? pairs.reduce((n,p)=>p.waived?Math.min(n,p.rest):n,gap??Infinity) : gap;
   const uncovered = day(plan.end)-day(plan.start)+1 -
     new Set(cards.flatMap(c=>Array.from({length:day(c.end)-day(c.start)+1},(_,i)=>day(c.start)+i))).size;
   $('#coverage').innerHTML=`<strong class="row ${filled?'good':''}">${icon(filled?'complete':'clock')}
     ${job?'Finding a schedule…':filled?filled+' of '+cards.length+' cards assigned':'Draft · '+plural(cards.length,'card')}</strong>
     <span class="row">${icon('lock')}${pins} locked</span>
-    ${gap==null?'':`<span class="row">${icon('moon')}${plural(gap,'night')} off at minimum</span>`}
+    ${!filled||shortest==null?'':`<span class="row">${icon('moon')}${plural(shortest,'night')} off at minimum${waived && gap!=null?' · '+gap+' excluding exceptions':''}</span>`}
+    ${waived||pairs.length?`<button class="link warning" data-action="exceptions">${plural(waived,'exception')}${pairs.length>waived?' · '+(pairs.length-waived)+' to review':''}</button>`:''}
     ${uncovered?`<span class="warning">${plural(uncovered,'night')} without shifts</span>`:''}
     <span>${lastStatus}</span>`;
   const panelTitle = (title,action) => `<div class="between panel-title"><h2>${title}</h2>
     <button data-action="${action}" class="link">${icon('edit')}Edit</button></div>`;
   $('#roster').innerHTML=panelTitle('Providers','providers')+
-    `<div class="between eyebrow"><span>Name</span><span>Cards</span></div>
+    `<div class="between eyebrow"><span>Name</span><span>Cards · Nights</span></div>
       <div class="people">`+plan.providers.map(p=>{
         const mine = cards.filter(c=>owned[c.id]===p.id);
+        const nights = mine.reduce((n,c)=>n+day(c.end)-day(c.start)+1,0);
+        const load = plural(mine.length,'card')+' · '+plural(nights,'night');
         const byType = totals.map(t=>t.name+' · '+mine.filter(c=>c.type===t.id).length).join('\n');
         return `<button draggable="true" data-action="filter" data-id="${p.id}" aria-pressed="${filter===p.id}"
-          title="${esc(p.name+'\n'+byType)}">${badge(p)}<span>${esc(p.name)}</span><b>${mine.length}</b></button>`;
+          title="${esc(p.name+'\n'+load+'\n'+byType)}">${badge(p)}<span>${esc(p.name)}</span><b aria-label="${load}">${mine.length} <small>· ${nights}</small></b></button>`;
       }).join('')+`</div><p class="hint">Select to highlight, or drag a name onto a shift to lock it.</p>`;
   $('#deck').innerHTML=panelTitle('Shift deck','setup')+
     totals.map(t=>`<div class="metric">${icon(shiftIcon(t))}<span>${esc(t.name)}</span><b>${t.count}</b></div>`).join('')+
     `<div class="metric sum">${icon('layers')}<span>Total cards</span><b>${cards.length}</b></div>
-      <hr><button data-action="setup" class="link rule">${icon('sliders')}${plural(plan.minRest,'night')} off required${plan.maximize?' · Maximize':''}</button>`;
+      <hr><button data-action="setup" class="link rule">${icon('sliders')}${plural(plan.minRest,'night')} off required${plan.maximize?' · Maximize':''}</button>
+      <button data-action="blocks" class="link rule">${icon('layers')}Custom blocks (${plan.blocks?.length||0})</button>
+      <button data-action="exceptions" class="link rule">${icon('lock')}Lock exceptions (${waived})</button>`;
 }
 
 function dialog(title,body,save='',action=null,wide=false) {
@@ -246,27 +257,34 @@ function newPlan() {
   $('dialog form').oninput=preview;
   preview();
 }
-function previewDeck(types) {
-  const next=buildCards({...rules(),types});
+function previewDeck(types,blocks=[]) {
+  const next=buildCards({...rules(),types,blocks});
   const counts=types.map(t=>t.name+' · '+next.filter(c=>c.type===t.id).length);
   return plural(next.length,'card')+'   —   '+counts.join('  /  ');
+}
+// A shortened card can keep its old ID. Match both dates and the category
+// before retaining a lock or its spacing exceptions.
+function retainedLocks(updated) {
+  const byId = new Map(updated.map(c=>[c.id,c]));
+  return Object.fromEntries(cards.filter(c=>{
+    const next=byId.get(c.id);
+    return plan.locks[c.id] && next && c.start===next.start && c.end===next.end && c.type===next.type;
+  }).map(c=>[c.id,plan.locks[c.id]]));
 }
 function setup() {
   dialog('Shift rules',`${dates(plan)}
     <label>Load a pattern<select id="pattern"><option value="">Current rules</option>${presetOptions}</select></label>
-    <p class="muted">Each selected weekday starts one card. A block stays with one provider. Blocks crossing the date limits are clipped to this period.</p>
+    <p class="muted">Each start creates one card for one provider. Blocks are clipped to the schedule dates. Week A starts on the Monday of the first calendar week.</p>
     <div id="types"></div>
     ${btn('add-type','Add shift type','plus')}
     <p id="preview"></p>
     ${restFields(plan)}
-    <p class="muted">Rest counts full nights between blocks. “Repeat after” is the minimum number of days between starts of the same type. Use 0 for no extra spacing.</p>`,
+    <label id="same">Repeat after (all types, days)${numberInput('Repeat after (all types)',plan.sameRest)}</label>
+    <p class="muted">Rest counts full nights between blocks. “Repeat after” sets days between starts of the same type. The larger of the general and per-type values applies. Use 0 for no extra spacing.</p>`,
   'Apply rules',()=>{
-    const types = readTypes();
-    const updated = buildCards({...rules(),types});
-    const locks = Object.fromEntries(Object.entries(plan.locks).filter(([id])=>{
-      const old=cards.find(c=>c.id===id), next=updated.find(c=>c.id===id);
-      return next && old.start===next.start && old.end===next.end;
-    }));
+    const types = readTypes(), blocks=usableBlocks(types);
+    const updated = buildCards({...rules(),types,blocks});
+    const locks = retainedLocks(updated);
     let removed = 0;
     const providers = plan.providers.map(p=>{
       const quotas={};
@@ -277,36 +295,65 @@ function setup() {
       return {...p,quotas};
     });
     const count=Object.keys(plan.locks).length-Object.keys(locks).length;
-    if ((removed || count) && !confirm(`Changing the pattern removes ${plural(count,'lock')} and ${plural(removed,'fixed quota')}. Continue?`)) return;
-    edit({...rules(),types,locks,providers});
+    const lost=(plan.blocks?.length||0)-blocks.length;
+    if ((removed || count || lost) && !confirm(`Changing the pattern removes ${plural(lost,'custom block')}, ${plural(count,'lock')} (and related exceptions) and ${plural(removed,'fixed quota')}. Continue?`)) return;
+    edit({...rules(),types,locks,providers,blocks,sameRest:$('#same input').valueAsNumber});
   },true);
+  function usableBlocks(types) {
+    const {start,end}=rules();
+    return (plan.blocks||[]).filter(b=>b.start>=start && b.end<=end && types.some(t=>t.id===b.type) &&
+      b.replace.every(id=>types.some(t=>t.id===id && !t.manual)));
+  }
   function addType(t) {
     const div=document.createElement('div');
     div.className='type';
     div.dataset.id=t.id;
+    const picks = offset => `<div class="day-picks" role="group" aria-label="Week ${offset?'B':'A'} starts">
+      <b>${offset?'B':'A'}</b>${days.map((d,i)=>`<label><input type="checkbox" value="${i+offset}" ${t.starts.includes(i+offset)?'checked':''}><span>${d}</span></label>`).join('')}</div>`;
     div.innerHTML=`<div class="type-row"><label>Shift name<input type="text" maxlength="60" value="${esc(t.name)}" required></label>
-      <label>Nights<input type="number" min="1" max="7" value="${t.span}" required></label>
+      <label ${t.manual?'hidden':''}>Nights<input type="number" min="1" max="14" value="${t.span}" required></label>
       <label>Repeat after (days)${numberInput('Repeat after',t.sameRest)}</label>
       ${removeButton('Remove shift type')}</div>
-      <div class="day-picks" role="group" aria-label="Starts on">${days.map((d,i)=>`<label>
-        <input type="checkbox" value="${i}" ${t.starts.includes(i)?'checked':''}><span>${d}</span></label>`).join('')}</div>`;
+      ${t.manual?'<p class="muted">Custom blocks only · set dates on the calendar</p>':
+      `<label class="switch cycle"><input type="checkbox" ${t.cycle===14?'checked':''}>Two-week pattern</label>${picks(0)}${picks(7)}`}`;
+    if (!t.manual) {
+      const cycle=div.querySelector('.cycle input');
+      const span=div.querySelector('input[type=number]');
+      const [a,b]=div.querySelectorAll('.day-picks');
+      function toggle() {
+        b.hidden=!cycle.checked;
+        a.classList.toggle('weekly',!cycle.checked);
+      }
+      cycle.oninput=toggle;
+      span.oninput=()=>{if (span.valueAsNumber>7) cycle.checked=true;toggle();};
+      toggle();
+    }
     div.querySelector('.remove').onclick=()=>{div.remove();preview();};
     $('#types').append(div);
   }
   function readTypes() {
     return all('.type').map(div=>{
       const [name,span,sameRest]=div.querySelectorAll('input');
-      const starts=Array.from(div.querySelectorAll(':checked')).map(field=>Number(field.value));
-      return {id:div.dataset.id,name:name.value.trim(),span:span.valueAsNumber,sameRest:sameRest.valueAsNumber,starts};
+      const cycle=div.querySelector('.cycle input');
+      const starts=Array.from(div.querySelectorAll('.day-picks:not([hidden]) :checked')).map(field=>Number(field.value));
+      return {id:div.dataset.id,name:name.value.trim(),span:span.valueAsNumber,sameRest:sameRest.valueAsNumber,starts,
+        ...(!cycle?{manual:true}:cycle.checked?{cycle:14}:{})};
     });
   }
   function preview() {
-    try { $('#preview').textContent=previewDeck(readTypes()); }
-    catch (err) { $('#preview').textContent=err.message; }
+    try {
+      const types=readTypes(), blocks=usableBlocks(types);
+      const lost=(plan.blocks?.length||0)-blocks.length;
+      const start=day(rules().start);
+      $('#preview').textContent=previewDeck(types,blocks)+
+        (types.some(t=>t.cycle===14)?' · Week A begins '+short(date(start-weekday(start)),true):'')+
+        (lost?' · Removes '+plural(lost,'custom block'):'');
+    } catch (err) { $('#preview').textContent=err.message; }
   }
   function loadTypes() {
     $('#types').replaceChildren();
-    (presets[$('#pattern').value]?.types||plan.types).forEach(addType);
+    const base=presets[$('#pattern').value]?.types;
+    (base?[...base,...plan.types.filter(t=>t.manual && !base.some(b=>b.id===t.id))]:plan.types).forEach(addType);
     preview();
   }
   loadTypes();
@@ -374,26 +421,168 @@ function providersDialog() {
   $('dialog form').oninput=preview;
   preview();
 }
+function blocksDialog() {
+  const list=[...(plan.blocks||[])].sort((a,b)=>a.start.localeCompare(b.start));
+  dialog('Custom blocks',`<p>Use one card for any 1–14 nights. Edit a block here or select it on the calendar.</p>
+    ${btn('block','Add block','plus')}
+    <div class="choices">${list.map(b=>`<button type="button" data-action="block" data-id="${b.id}">
+      ${icon('layers')}<span>${esc(plan.types.find(t=>t.id===b.type).name)}<br>${period(b)}</span><small>Edit</small></button>`).join('')}</div>`);
+}
+function blockDialog(blockId,night,cardId) {
+  const existing=plan.blocks||[];
+  const block=existing.find(b=>b.id===blockId);
+  const id=block?.id||uid(), newType=uid();
+  const start=block?.start||night||(month+'-01'<plan.start?plan.start:month+'-01');
+  const end=block?.end||date(Math.min(day(plan.end),day(start)+6));
+  const regular=plan.types.filter(t=>!t.manual);
+  const source=cards.find(c=>c.id===cardId);
+  let lastEnd='';
+  const parallel=cards.some(c=>{
+    if (c.blockId) return false;
+    if (c.start<=lastEnd) return true;
+    lastEnd=c.end;
+    return false;
+  });
+  const replace=block?.replace||(parallel?[source?.type||regular[0]?.id]:regular.map(t=>t.id));
+  const selected=block?.type;
+  dialog(block?'Edit block':'Add block',`<p>Make one assignment for up to 14 nights. Dates include the last night on call.</p>
+    <div class="fields block-dates">${dateInput('from','First night',start)}
+      <label>Nights<input id="length" type="number" min="1" max="14" required value="${day(end)-day(start)+1}"></label>
+      ${dateInput('through','Last night',end)}</div>
+    <label>Count as<select id="category"><option value="">New shift type…</option>${options(selected,plan.types)}</select></label>
+    <label id="new-type">New shift name<input id="label" maxlength="60" value="Full week" required></label>
+    <div><h3>Replace on these nights</h3>
+      <div class="replacements">${regular.map(t=>`<label class="switch"><input type="checkbox" value="${t.id}" ${replace.includes(t.id)?'checked':''}>${esc(t.name)}</label>`).join('')}</div>
+      <p class="muted">Unselected shifts stay in place. Any portion outside this block stays as a separate card.</p></div>
+    <p id="preview"></p>
+    ${block?btn('restore','Remove block & restore pattern','undo'):''}`,
+    block?'Save block':'Add block',()=>commit(false));
+  const from=$('#from'), through=$('#through'), length=$('#length'), label=$('#label');
+  for (const field of [from,through]) {field.min=plan.start;field.max=plan.end;}
+  function proposal(remove) {
+    const blocks=existing.filter(b=>b.id!==id);
+    const types=[...plan.types];
+    const type=$('#category').value||newType;
+    const b={id,type,start:from.value,end:through.value,replace:all('.replacements :checked').map(el=>el.value)};
+    if (!remove) {
+      if (type===newType) types.push({id:type,name:label.value.trim(),starts:[],manual:true,span:1,sameRest:0});
+      blocks.push(b);
+    }
+    const updated=buildCards({...plan,types,blocks});
+    const locks=retainedLocks(updated);
+    const lost=cards.filter(c=>plan.locks[c.id] && !locks[c.id]);
+    let warning='';
+    if (lost.length) {
+      const owner=plan.locks[lost[0].id];
+      // A single contained commitment may extend to the entire new block,
+      // but only after the coordinator has reviewed the change.
+      const transfer=!remove && lost.every(c=>plan.locks[c.id]===owner && b.start<=c.start && c.end<=b.end) &&
+        !plan.off.some(o=>o.provider===owner && overlaps(o,b)) &&
+        !updated.some(c=>locks[c.id]===owner && overlaps(c,b));
+      if (transfer) locks['custom_'+id]=owner;
+      warning=transfer?`Lock ${provider(owner).name} for this entire block? This replaces ${plural(lost.length,'lock')} and clears related exceptions.`:
+        `This removes ${plural(lost.length,'lock')} and related exceptions. Continue?`;
+    }
+    const exceptions=(plan.exceptions||[]).filter(e=>!lost.some(c=>c.id===e.a || c.id===e.b));
+    const totals=deck(types,plan.providers,updated);
+    const change=totals.filter(t=>t.count || cards.some(c=>c.type===t.id))
+      .map(t=>t.name+' · '+t.count).join(' / ');
+    const error=totals.find(t=>t.error)?.error||'';
+    return {changes:{types,blocks,locks,exceptions},warning,summary:`${cards.length} → ${plural(updated.length,'card')}  —  ${change}  ${error}  ${warning}`};
+  }
+  function commit(remove) {
+    const {changes,warning}=proposal(remove);
+    if (warning && !confirm(warning)) return;
+    edit(changes);
+    if (!remove) {month=from.value.slice(0,7);render();}
+  }
+  let chooseType=!block;
+  function preview(event) {
+    if (event?.target===through) length.value=day(through.value)-day(from.value)+1;
+    else if ([from,length].includes(event?.target) && from.value && length.validity.valid) {
+      through.value=date(day(from.value)+length.valueAsNumber-1);
+    }
+    if (event?.target===label || event?.target===$('#category')) chooseType=false;
+    if (chooseType) {
+      label.value=length.value==='7'?'Full week':length.value==='14'?'Two weeks':'Custom call';
+      $('#category').value=plan.types.find(t=>t.name.toLowerCase()===label.value.toLowerCase())?.id||'';
+    }
+    label.disabled=$('#new-type').hidden=!!$('#category').value;
+    try { $('#preview').textContent=proposal(false).summary; }
+    catch (err) { $('#preview').textContent=err.message; }
+  }
+  if (block) $('[data-action="restore"]').onclick=()=>safely(()=>commit(true));
+  $('dialog form').oninput=preview;
+  preview();
+}
+
+function lockedPairs(locks) {
+  const waived=new Set((plan.exceptions||[]).filter(e=>locks[e.a]===e.provider && locks[e.b]===e.provider).map(e=>pairKey(e.a,e.b)));
+  const pairs=[], previous=new Map();
+  for (const b of cards) {
+    const id=locks[b.id];
+    if (!id) continue;
+    if (!previous.has(id)) previous.set(id,[]);
+    for (const a of previous.get(id)) {
+      const allowed=waived.size>0 && waived.has(pairKey(a.id,b.id));
+      if (allowed || conflict(plan,a,b)) {
+        pairs.push({a,b,provider:id,waived:allowed,rest:day(b.start)-day(a.end)-1});
+      }
+    }
+    previous.get(id).push(b);
+  }
+  return pairs;
+}
+function exceptionsDialog(locks=plan.locks,cardId) {
+  const pairs=lockedPairs(locks).filter(p=>!cardId || p.a.id===cardId || p.b.id===cardId);
+  if (!pairs.length) return dialog('Lock exceptions','<p>There are no spacing conflicts between locked shifts. If you lock two shifts too close together, you can approve an exception for just that pair.</p>');
+  const label=c=>`${esc(c.label)} · ${period(c)}`;
+  dialog(cardId?'Review this lock':'Lock exceptions',`<p>Check a pair to waive spacing between these two locked shifts only. Time off, overlaps, card counts and all other spacing rules still apply.</p>
+    <div class="pairs">${pairs.map(({a,b,provider:id,rest,waived})=>{
+      const repeat=a.type===b.type?Math.max(plan.sameRest,a.sameRest):0;
+      const note=rest<0?'Overlap · unlock one shift':plural(rest,'night')+' off · '+plan.minRest+' required'+
+        (repeat?' · starts '+(day(b.start)-day(a.start))+' days apart, '+repeat+' required':'');
+      return `<label class="switch"><input type="checkbox" ${waived?'checked':''} ${rest<0?'disabled':''}>
+        <span><strong>${esc(provider(id).name)}</strong><br>${label(a)}<br>${label(b)}<br><small>${note}</small></span></label>`;
+    }).join('')}</div>
+    <p class="muted">Removing an exception keeps both locks. If they still conflict, unlock one shift to finish the schedule.</p>`,
+    cardId?'Approve & lock':'Save exceptions',()=>{
+      const keep=new Map((plan.exceptions||[]).map(e=>[pairKey(e.a,e.b),e]));
+      all('.pairs input').forEach((field,i)=>{
+        const {a,b,provider}=pairs[i], key=pairKey(a.id,b.id);
+        if (field.checked) keep.set(key,{a:a.id,b:b.id,provider});
+        else if (cardId) throw Error('Approve each listed exception to add this lock, or cancel and choose another provider.');
+        else keep.delete(key);
+      });
+      edit({locks,exceptions:[...keep.values()]});
+    });
+}
 function assignment(id,night) {
   const c=cards.find(c=>c.id===id), current=plan.locks[id]||plan.assignments[id];
-  const absent=plan.off.filter(o=>o.start<=c.end && o.end>=c.start);
+  const absent=plan.off.filter(o=>overlaps(o,c));
   dialog(c.label,`<p class="subtitle">${period(c)} · ${plural(day(c.end)-day(c.start)+1,'night')}</p>
     <p>Lock a provider to this entire shift. The next shuffle will keep this assignment.</p>
     <div class="choices">${plan.providers.map(p=>{
       const unavailable=absent.some(o=>o.provider===p.id);
-      const clash=cards.some(other=>other.id!==id && plan.locks[other.id]===p.id && conflict(plan,c,other));
-      const note=unavailable?'Time off':clash?'Rest conflict':current===p.id?(plan.locks[id]?'Locked':'Assigned'):'';
+      const other=cards.filter(o=>o.id!==id && plan.locks[o.id]===p.id);
+      const overlap=other.some(o=>overlaps(c,o));
+      const clash=other.some(o=>conflict(plan,c,o));
+      const note=unavailable?'Time off':overlap?'Overlap':plan.locks[id]===p.id?'Locked':clash?'Review rest':current===p.id?'Assigned':'';
       return `<button type="button" data-action="pin" data-card="${id}" data-id="${p.id}"
-        ${unavailable||clash?'disabled':''}>${badge(p)}<span>${esc(p.name)}</span><small>${note}</small>${icon('lock')}</button>`;
+        ${unavailable||overlap?'disabled':''}>${badge(p)}<span>${esc(p.name)}</span><small>${note}</small>${icon('lock')}</button>`;
     }).join('')}</div>
     <div class="row wrap-actions">${plan.locks[id]?btn('unlock','Remove lock','close',`data-card="${id}"`):''}
+      ${btn('block',c.blockId?'Edit block':'Make custom block','layers',`data-date="${night}" data-id="${c.blockId||''}" data-card="${id}"`)}
       ${btn('requests','Time off','off',`data-date="${night}"`)}</div>`);
 }
 function pin(cardId,id) {
   const c=cards.find(c=>c.id===cardId);
-  if (plan.off.some(o=>o.provider===id && o.start<=c.end && o.end>=c.start)) throw Error(provider(id).name+' has time off during this shift.');
-  if (cards.some(other=>other.id!==cardId && plan.locks[other.id]===id && conflict(plan,c,other))) throw Error('This would conflict with another locked shift. Check spacing.');
-  edit({locks:{...plan.locks,[cardId]:id}});
+  if (plan.off.some(o=>o.provider===id && overlaps(o,c))) throw Error(provider(id).name+' has time off during this shift.');
+  const other=cards.filter(o=>o.id!==cardId && plan.locks[o.id]===id);
+  if (other.some(o=>overlaps(c,o))) throw Error('A provider cannot work overlapping shifts.');
+  const locks={...plan.locks,[cardId]:id};
+  if (other.some(o=>conflict(plan,c,o))) return exceptionsDialog(locks,cardId);
+  edit({locks});
 }
 function requestsDialog(iso) {
   const off=[...plan.off];
@@ -485,6 +674,9 @@ function help() {
     <p>Use File → New schedule. Each card is one assignment, even if it covers several nights. Set your dates and patterns under Shift rules. The counts cover the whole period.</p>
     <h3>Deal the cards</h3>
     <p>Set exact counts under Providers, or let the solver split each shift type as evenly as possible. Click a shift or drag a name onto it to lock a holiday. Use Time off to collect and import requests.</p>
+    <h3>Mix full weeks and shorter shifts</h3>
+    <p>Choose the alternating pattern or turn on Two-week pattern in Shift rules to set starts in weeks A and B. Use Add block for a one-time run of 1–14 nights. Choose which recurring shifts it replaces and which type gets the card. Select any night in a custom block to edit or remove it.</p>
+    <p>Two separate locked shifts can have a spacing exception. Select the provider, check the exact pair and approve. Review these under Shift deck → Lock exceptions. Unlocking either shift clears the exception. Maximize skips approved pairs.</p>
     <h3>Shuffle and review</h3>
     <p>Changes that invalidate a schedule trigger a new shuffle. The solver checks every card against time off, locks, quotas, and spacing. Each search runs for up to five seconds. With Maximize on it tries to make the shortest break as long as possible.</p>
     <p>Only configured shifts are covered. Check handoffs at both ends of the period, particularly partial blocks. This planner works in call nights, without clock times.</p>
@@ -501,6 +693,9 @@ document.addEventListener('click',event=>{
     switch(action) {
       case 'new': return newPlan();
       case 'setup': return setup();
+      case 'block': return blockDialog(id,iso,card);
+      case 'blocks': return blocksDialog();
+      case 'exceptions': return exceptionsDialog();
       case 'calendar': filter='';return render();
       case 'providers': return providersDialog();
       case 'requests':
@@ -524,8 +719,8 @@ document.addEventListener('click',event=>{
       }
       case 'close': return modal.close();
       case 'undo': if (history.length) setPlan(history.pop(),{undo:true});return;
-      case 'sample':
-        if (confirm('Replace the current schedule with the example?')) setPlan(sample(),{reset:true,solve:true});
+      case 'sample': case 'mixed-sample':
+        if (confirm('Replace the current schedule with the example?')) setPlan(action==='sample'?sample():mixedSample(),{reset:true,solve:true});
         return;
       case 'help': return help();
       case 'open': return $('#project').click();

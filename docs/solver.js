@@ -1,6 +1,6 @@
 // One variable per card. A provider's domain is restricted by days off,
 // locks, remaining quotas and incompatible neighbors in the calendar.
-import {day, deck} from './model.js'
+import {day, deck, exceptionKeys, pairKey} from './model.js'
 
 function prepare({cards, providers, types = [], off = [], locks = {}, sameRest = 0}) {
   const P = providers.length
@@ -72,6 +72,70 @@ function prepare({cards, providers, types = [], off = [], locks = {}, sameRest =
   return {P, providers, slots, groups, allowed, lower, upper, repeatDays}
 }
 
+// A waived edge would break the assumption that all overlapping rest
+// windows are cliques. Instead, charge the locks to their original quotas
+// and solve just the free cards. prepare() has checked every lock's time
+// off and upper bound. Neither can be waived.
+function accountForLocks(model, waived, minRest, run) {
+  const {P, providers, lower, upper, repeatDays} = model
+  const fixed = providers.map(() => [])
+  const slots = []
+  const groups = model.groups.map(() => [])
+  const freeRows = []
+  const lockedAssignments = {}
+  let lockedGap = Infinity
+  const repeats = (a,b) => a.t === b.t && Math.abs(a.first-b.first) < repeatDays[a.t]
+  for (const [i, c] of model.slots.entries()) {
+    const p = c.pin
+    if (p < 0) {
+      groups[c.t].push(slots.length)
+      slots.push(c)
+      freeRows.push(i)
+      continue
+    }
+    if (performance.now() >= run.deadline) return {timeout:true}
+    // Waivers are not transitive. Even if A/B and B/C are both waived,
+    // A/C must still pass the checks and contribute to the objective.
+    for (const prior of fixed[p]) {
+      const gap = c.first - prior.last - 1
+      if (gap >= 0 && waived.has(pairKey(prior.id, c.id))) continue
+      if (gap < minRest || repeats(prior, c)) {
+        return {error:providers[p].name + ' has incompatible locks on ' + prior.start + ' and ' + c.start + '. Check overlap and spacing.'}
+      }
+      lockedGap = Math.min(lockedGap, gap)
+    }
+    fixed[p].push(c)
+    lockedAssignments[c.id] = providers[p].id
+    const key = c.t * P + p
+    lower[key] = Math.max(0, lower[key] - 1)
+    upper[key]--
+  }
+
+  for (const [t, group] of groups.entries()) {
+    let required = 0
+    for (let p = 0; p < P; p++) required += lower[t * P + p]
+    if (required > group.length) return {error:'The locked assignments leave too few cards to meet the remaining quotas.'}
+  }
+
+  // A free card cannot have a waiver. Cache its closest distance to a
+  // lock on either side for each provider, including long split blocks.
+  const allowed = new Uint8Array(slots.length * P)
+  const lockDistance = new Float64Array(allowed.length).fill(Infinity)
+  for (const [i, c] of slots.entries()) {
+    if (performance.now() >= run.deadline) return {timeout:true}
+    for (let p = 0; p < P; p++) {
+      const x = i * P + p
+      if (!upper[c.t * P + p] || !model.allowed[freeRows[i] * P + p]) continue
+      for (const lock of fixed[p]) {
+        const gap = Math.max(c.first - lock.last, lock.first - c.last) - 1
+        lockDistance[x] = repeats(c, lock) ? -Infinity : Math.min(lockDistance[x], gap)
+      }
+      if (lockDistance[x] >= minRest) allowed[x] = 1
+    }
+  }
+  return {...model, slots, groups, allowed, lockDistance, lockedGap, lockedAssignments}
+}
+
 // Given a candidate rest interval, build the incompatibility graph. Detect
 // excessive simultaneous demand before branching, even with unlimited quotas.
 function conflicts({P, providers, slots, repeatDays, allowed}, rest) {
@@ -126,7 +190,7 @@ function conflicts({P, providers, slots, repeatDays, allowed}, rest) {
 // A provider can cover at most one card per conflict window. For example,
 // a weekend can occur in two successive windows, while the intervening
 // nights count once. Bound the workload implied by each provider's quotas.
-function workloadConflict({P, providers, lower, slots, groups}, {largest, edges}) {
+function workloadConflict({P, providers, lower, slots, groups, allowed}, {largest, edges}) {
   const weight = slots.map(() => 0)
   for (const window of largest) for (const i of window) weight[i]++
   const peak = groups.map(group => Math.max(0, ...group.map(i => weight[i])))
@@ -152,6 +216,21 @@ function workloadConflict({P, providers, lower, slots, groups}, {largest, edges}
     const required = peak.reduce((sum, value, t) => sum + value * lower[t * P + p], 0)
     if (required - discount > largest.length) {
       return {error:providers[p].name + ' cannot fit their required card counts with this spacing. Reduce a quota or the minimum rest.'}
+    }
+    // Partition this provider's available cards into groups of pairwise
+    // incompatible shifts. They can take at most one in each group. This
+    // remains a safe upper bound even when the partition isn't minimal.
+    const needed = groups.reduce((sum, _, t) => sum + lower[t * P + p], 0)
+    let capacity = 0
+    const window = []
+    for (let i = 0; i < slots.length && capacity < needed; i++) {
+      if (!allowed[i * P + p]) continue
+      if (window.some(j => !edges[i].includes(j))) window.length = 0
+      if (!window.length) capacity++
+      window.push(i)
+    }
+    if (capacity < needed) {
+      return {error:`${providers[p].name} needs at least ${needed} cards from the remaining deck but can cover at most ${capacity}. Check time off, locks, quotas and spacing.`}
     }
   }
 }
@@ -375,6 +454,15 @@ function search(model, edges, run, restartAfter, pass) {
 }
 
 function attempt(model, rest, run, probe = false) {
+  if (model.lockDistance) {
+    if (performance.now() >= run.deadline) return {timeout:true}
+    if (rest > model.lockedGap) return {error:'Locked assignments prevent a longer break.'}
+    const allowed = model.allowed.slice()
+    for (let x = 0; x < allowed.length; x++) {
+      if (model.lockDistance[x] < rest) allowed[x] = 0
+    }
+    model = {...model, allowed}
+  }
   const graph = conflicts(model, rest)
   if (graph.error) return graph
   const conflict = workloadConflict(model, graph)
@@ -385,7 +473,9 @@ function attempt(model, rest, run, probe = false) {
   }
   // A few bounded changes of order help escape difficult branches before
   // exhaustive search. Only an exhausted tree proves infeasibility.
-  const passes = 16
+  // Short retries are cheap compared with spending the whole deadline
+  // on one deep branch. Keep speculative optimization probes smaller.
+  const passes = probe ? 16 : 96
   for (let pass = 0; ; pass++) {
     if (probe && pass === passes) return {deferred:true}
     const budget = pass < passes ? model.slots.length * 2 + 100 : Infinity
@@ -394,22 +484,24 @@ function attempt(model, rest, run, probe = false) {
   }
 }
 
-function summarize({slots, providers}, owner) {
+function summarize({slots, providers, lockedAssignments, lockedGap, lockDistance}, owner) {
   const last = providers.map(() => -Infinity)
-  let gap = Infinity
+  let gap = lockedGap ?? Infinity
   const assignments = Object.fromEntries(slots.map((card, i) => {
     const p = owner[i]
     gap = Math.min(gap, card.first - last[p] - 1)
+    if (lockDistance) gap = Math.min(gap, lockDistance[i * providers.length + p])
     last[p] = card.last
     return [card.id, providers[p].id]
   }))
+  if (lockedAssignments) Object.assign(assignments, lockedAssignments)
   return {assignments, gap:Number.isFinite(gap) ? gap : null}
 }
 
 /** Inputs use inclusive ISO dates. minRest counts entire nights off,
  * sameRest counts days between starts of cards of the same type.
  * Maximize uses monotone feasibility search and preserves the best valid
- * solution on timeout. A null gap means no provider takes two cards. */
+ * solution on timeout. A null gap means no unwaived pair shares an owner. */
 export function solve(input, {timeoutMs = 5000, seed = 1} = {}) {
   const run = {
     nodes: 0, deadline: performance.now() + timeoutMs,
@@ -419,16 +511,29 @@ export function solve(input, {timeoutMs = 5000, seed = 1} = {}) {
     },
   }
   const fail = message => ({status:'infeasible', message, nodes:run.nodes, optimal:false, gap:null})
-  const model = prepare(input)
+  const timeout = () => ({status:'timeout', message:'Search timed out before finding a schedule. Try another shuffle or ease a constraint.', nodes:run.nodes, optimal:false, gap:null})
+  let model = prepare(input)
   if (model.error) return fail(model.error)
+  const span = model.slots.at(-1).first - model.slots[0].first
+  if (input.exceptions !== undefined) {
+    let waived
+    try { waived = exceptionKeys(input, input.cards) }
+    catch (error) { return fail(error.message) }
+    if (waived.size) {
+      model = accountForLocks(model, waived, input.minRest ?? 0, run)
+      if (model.timeout) return timeout()
+      if (model.error) return fail(model.error)
+    }
+  }
   const first = attempt(model, input.minRest ?? 0, run)
-  if (first.timeout) return {status:'timeout', message:'Search timed out before finding a schedule. Try another shuffle or ease a constraint.', nodes:run.nodes, optimal:false, gap:null}
+  if (first.timeout) return timeout()
   if (first.error) return fail(first.error)
   let best = summarize(model, first.owner)
   let optimal = !!input.maximize
   if (input.maximize) {
-    // At this upper bound, a provider can cover at most one card.
-    let high = model.slots.at(-1).first - model.slots[0].first
+    // Any unwaived lock pair caps the gap. With waivers, the
+    // pigeonhole bound below applies only to the remaining free cards.
+    let high = Math.min(span, model.lockedGap ?? Infinity)
     // In every group of P+1 consecutive cards, one provider must repeat.
     // Even the most favorable such pair limits the achievable gap.
     const {slots, P} = model

@@ -206,3 +206,16 @@ test('the workload bound includes unpaired nights at both ends of a period', () 
   assert.match(result.message, /Provider 0 cannot fit/)
   assert.equal(result.nodes, 0)
 })
+
+test('spacing can make a quota impossible even with enough available nights', () => {
+  const plan = planFor('daily','2027-01-12',4)
+  plan.minRest = 2
+  plan.providers[0].quotas.daily = 4
+  plan.off = [{provider:'p0',start:'2027-01-10',end:'2027-01-12'}]
+  const result = solve(plan)
+  assert.equal(result.status,'infeasible')
+  assert.match(result.message,/needs at least 4 cards.*at most 3/)
+  assert.equal(result.nodes,0)
+  plan.off[0].start = '2027-01-11'
+  assert.equal(check(plan).gap,2)
+})

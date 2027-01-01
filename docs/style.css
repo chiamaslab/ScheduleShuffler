@@ -252,3 +252,33 @@ td:last-child {width:44px}
 td small {display:block;margin:3px 0 0 2px;font-size:11px}
 @media(max-width:1100px){.demo span {display:none}}
 @media(max-width:450px){.dialog-body input[type=date]{font-size:14px;padding:6px;width:100%;min-width:0}}
+
+.shift small {margin-left:auto;font-size:10px;white-space:nowrap;font-variant-numeric:tabular-nums;color:inherit}
+#deck .rule {display:flex;width:100%;justify-content:flex-start;text-align:left;margin-top:9px}
+.type .cycle,.type .muted {margin-top:13px}
+.day-picks:not(.weekly) {grid-template-columns:15px repeat(7,minmax(0,1fr));align-items:center}
+.day-picks b {font-size:12px;color:var(--muted)}
+.day-picks.weekly b {display:none}
+.replacements {display:flex;flex-wrap:wrap;gap:8px 16px;padding:6px 0 12px}
+.pairs label {padding:12px;border:1px solid var(--line);border-radius:10px;line-height:1.6}
+.pairs label+label {margin-top:9px}
+.pairs label:has(:checked) {background:var(--faint)}
+.block-dates {grid-template-columns:1fr 74px 1fr}
+#add-block {color:var(--teal)}
+@media (min-width:791px) and (max-width:1020px) {
+  .toolbar {flex-wrap:wrap}
+}
+@media(max-width:600px) {
+  #add-block {display:none}
+  .block-dates {grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+  .block-dates label:nth-child(2) {grid-row:2;max-width:88px}
+}
+@media(max-width:380px) {
+  .block-dates {grid-template-columns:minmax(0,1fr)}
+}
+
+.people button b {white-space:nowrap}
+.people button b small {font-size:inherit}
+@media(max-width:990px) {
+  .people button b small::after {content:"n"}
+}

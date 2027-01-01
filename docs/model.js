@@ -24,7 +24,13 @@ export const presets = {
     shift('block', 'Weeknight block', [0], 4),
     shift('weekend', 'Weekend', [4], 3)
   ]},
+  mixed: {name:'Alternating · split week, full week', types:[
+    {...shift('block','Weeknight block',[0],4),cycle:14},
+    {...shift('weekend','Weekend',[4],3),cycle:14},
+    {...shift('week','Full week',[7],7),cycle:14}
+  ]},
   week: {name:'Full week · Mon–Sun', types:[shift('week', 'Full week', [0], 7)]},
+  fortnight: {name:'Two weeks · 14 nights', types:[{...shift('fortnight','Two weeks',[0],14),cycle:14}]},
   daily: {name:'Single nights · every day', types:[shift('daily', 'Night call', all, 1)]}
 };
 
@@ -43,6 +49,16 @@ export function sample() {
     ],
     locks:{'weekend_2027-01-01':'p0', 'night_2027-01-18':'p1', 'weekend_2027-02-12':'p5'},
     assignments:{}
+  };
+}
+
+export function mixedSample() {
+  const a='block_2027-02-01', b='weekend_2027-02-05';
+  return {
+    ...sample(), start:'2027-01-04', end:'2027-03-28', types:structuredClone(presets.mixed.types),
+    blocks:[{id:'holiday',type:'week',start:'2027-01-18',end:'2027-01-24',replace:['block','weekend']}],
+    locks:{[a]:'p0',[b]:'p0',custom_holiday:'p2'},
+    exceptions:[{a,b,provider:'p0'}]
   };
 }
 
@@ -65,33 +81,89 @@ function checkList(list, limit, description) {
   return ids;
 }
 
-export function buildCards({start,end,types}) {
+// Date-specific blocks replace just the selected recurring services. Split an
+// intersected card around the range so coverage outside it stays intact.
+function applyBlocks(blocks,types,start,end,recurring) {
+  check(Array.isArray(blocks) && blocks.length<=1200,'Use up to 1,200 custom blocks.');
+  const byType=new Map(types.map(t=>[t.id,t]));
+  const ids=new Set();
+  const removed=new Map(types.map(t=>[t.id,new Set()]));
+  const cards=[];
+  for (const b of blocks) {
+    check(record(b) && typeof b.id==='string' && /^[a-z][a-z0-9-]{0,39}$/.test(b.id) && !ids.has(b.id),
+      'Each custom block needs a unique ID.');
+    ids.add(b.id);
+    check(validDate(b.start) && validDate(b.end) && b.start>=start && b.end<=end && b.start<=b.end &&
+      day(b.end)-day(b.start)<14, 'Choose 1–14 nights inside the schedule for each custom block.');
+    const t=byType.get(b.type);
+    check(t && Array.isArray(b.replace) && b.replace.length<=types.length &&
+      b.replace.every(id=>byType.has(id) && !byType.get(id).manual),
+      'Choose valid shift types for each custom block.');
+    for (const type of b.replace) {
+      const nights=removed.get(type);
+      for (let d=day(b.start);d<=day(b.end);d++) {
+        check(!nights.has(d),'Two blocks replace the same service on '+date(d)+'. Edit the existing block first.');
+        nights.add(d);
+      }
+    }
+    cards.push({id:'custom_'+b.id,blockId:b.id,type:t.id,label:t.name,sameRest:t.sameRest,start:b.start,end:b.end});
+  }
+  for (const c of recurring) {
+    const nights=removed.get(c.type);
+    if (!nights.size) { cards.push(c); continue; }
+    const first=day(c.start), last=day(c.end);
+    for (let d=first; d<=last;) {
+      if (nights.has(d)) {d++;continue;}
+      const from=d;
+      while (d<=last && !nights.has(d)) d++;
+      cards.push({...c,id:from===first?c.id:c.id+'_'+date(from),start:date(from),end:date(d-1)});
+    }
+  }
+  return cards;
+}
+
+export function buildCards({start,end,types,blocks=[]}) {
   check(validDate(start) && validDate(end) && start <= end, 'Enter a valid date range within 1900–2199.');
   const first = day(start), last = day(end);
   check(last - first < 730, 'Choose a period of up to 730 nights.');
   checkList(types,16,'shift types');
-  const cards = [];
+  const recurring = [];
+  const monday = first-weekday(first);
   for (const type of types) {
-    const {id,name,starts,span,sameRest} = type;
-    check(integer(span,1,7) && integer(sameRest,0,730), 'Check the block length and spacing for '+name+'.');
-    check(Array.isArray(starts) && starts.length && starts.length <= 7 && starts.every(d => integer(d,0,6)),
+    const {id,name,starts,span,sameRest,cycle=7,manual=false} = type;
+    check(typeof manual==='boolean' && [7,14].includes(cycle) && integer(span,1,14) && integer(sameRest,0,730),
+      'Check the block length and spacing for '+name+'.');
+    if (manual) {
+      check(Array.isArray(starts) && !starts.length,'A custom-only type cannot also have recurring starts.');
+      continue;
+    }
+    check(span<=cycle,'Choose a two-week pattern for '+name+' to use more than seven nights.');
+    check(Array.isArray(starts) && starts.length && starts.length <= cycle && starts.every(d => integer(d,0,cycle-1)),
       'Choose when '+name+' starts.');
     const occupied = new Set();
     for (const d of starts) {
-      for (let k = 0; k < span; k++) occupied.add((d+k)%7);
+      for (let k = 0; k < span; k++) occupied.add((d+k)%cycle);
     }
     check(occupied.size === starts.length * span, name+' overlaps itself. Pick fewer start days or a shorter block.');
     // Include cards that began before the first date. Charge one card per
     // intersecting block, and constrain only nights within this period.
     for (let d = first - span + 1; d <= last; d++) {
-      if (!starts.includes(weekday(d))) continue;
-      cards.push({id:id+'_'+date(d),type:id,label:name,sameRest,
+      if (!starts.includes((d-monday+cycle)%cycle)) continue;
+      recurring.push({id:id+'_'+date(d),type:id,label:name,sameRest,
         start:date(Math.max(d,first)),end:date(Math.min(d+span-1,last))});
     }
   }
+  const cards=applyBlocks(blocks,types,start,end,recurring);
   check(cards.length, 'No shifts fall in this period. Check the start days.');
   check(cards.length <= 1200, 'There are over 1,200 cards. Shorten the period or use fewer shift types.');
-  return cards.sort((a,b) => a.start.localeCompare(b.start));
+  cards.sort((a,b) => a.start.localeCompare(b.start));
+  const latest=new Map();
+  for (const c of cards) {
+    check(!latest.has(c.type) || latest.get(c.type)<c.start,
+      c.label+' overlaps itself on '+c.start+'. Replace that recurring type or use a different type.');
+    latest.set(c.type,c.end);
+  }
+  return cards;
 }
 
 // Count exact cards first. An automatic target is either the floor or ceiling
@@ -129,8 +201,33 @@ export function validate(plan) {
     check(record(map) && Object.entries(map).every(([c,p]) => ids.has(c) && providers.has(p)),
       'An assignment refers to an unknown shift or provider.');
   }
+  exceptionKeys(plan,cards);
   if (Object.keys(plan.assignments).length) audit(plan, cards, plan.assignments);
   return cards;
+}
+
+export const pairKey = (a,b) => [a,b].sort().join('|');
+export const overlaps = (a,b) => a.start <= b.end && b.start <= a.end;
+
+// An exception belongs to two particular locks, never to a person or a whole
+// date range. The provider is recorded so a later reassignment can't inherit it.
+export function exceptionKeys(plan,cards) {
+  const result = new Set();
+  if (plan.exceptions === undefined) return result;
+  check(Array.isArray(plan.exceptions),'Expected a list of spacing exceptions.');
+  const byId = new Map(cards.map(c=>[c.id,c]));
+  for (const item of plan.exceptions) {
+    check(record(item),'Invalid spacing exception.');
+    const {a,b,provider} = item;
+    check(byId.has(a) && byId.has(b) && typeof provider==='string' &&
+      plan.locks?.[a]===provider && plan.locks?.[b]===provider,
+      'Both shifts in a spacing exception must be locked to the same provider.');
+    check(!overlaps(byId.get(a),byId.get(b)), 'A spacing exception cannot allow overlapping shifts.');
+    const key=pairKey(a,b);
+    check(!result.has(key),'Duplicate spacing exception.');
+    result.add(key);
+  }
+  return result;
 }
 
 export function conflict(plan, a, b) {
@@ -143,6 +240,7 @@ export function conflict(plan, a, b) {
 // A partial result never becomes an exportable roster.
 export function audit(plan, cards, assignments) {
   check(Object.keys(assignments).length === cards.length, 'The schedule is incomplete.');
+  const exceptions = exceptionKeys(plan,cards);
   let gap = Infinity;
   const byProvider = new Map(plan.providers.map(p => [p.id,[]]));
   for (const c of cards) {
@@ -155,17 +253,24 @@ export function audit(plan, cards, assignments) {
   const totals = deck(plan.types,plan.providers,cards);
   for (const p of plan.providers) {
     const mine = byProvider.get(p.id);
-    const latest = new Map();
-    for (let i=0; i<mine.length; i++) {
-      const c = mine[i], previous = mine[i-1], same = latest.get(c.type);
-      if (previous) {
-        const rest = day(c.start)-day(previous.end)-1;
+    // Check beyond the immediate predecessor when a pair is waived. An
+    // intervening exception cannot hide a conflict with an earlier card.
+    const timed = mine.map(c=>({...c,first:day(c.start),last:day(c.end)})).sort((a,b)=>a.first-b.first);
+    for (const [i,c] of timed.entries()) {
+      for (let j=i-1; j>=0; j--) {
+        const previous=timed[j];
+        const rest=c.first-previous.last-1;
+        check(rest>=0, p.name+' has overlapping shifts on '+c.start+'.');
+        if (exceptions.size && exceptions.has(pairKey(c.id,previous.id))) continue;
         check(rest >= plan.minRest, p.name+' needs more rest before '+c.start+'.');
         gap = Math.min(gap,rest);
+        if (previous.type === c.type) {
+          check(c.first-previous.first >= Math.max(plan.sameRest,c.sameRest),
+            p.name+' repeats '+c.label+' too soon on '+c.start+'.');
+          break;
+        }
+        if (c.first-previous.first >= Math.max(plan.sameRest,c.sameRest)) break;
       }
-      check(!same || day(c.start)-day(same.start) >= Math.max(plan.sameRest, c.sameRest),
-        p.name+' repeats '+c.label+' too soon on '+c.start+'.');
-      latest.set(c.type,c);
     }
     for (const t of totals) {
       const got = mine.filter(c => c.type === t.id).length, q = p.quotas[t.id];
