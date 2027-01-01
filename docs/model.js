@@ -1,5 +1,6 @@
 // Dates are local calendar labels. Use UTC arithmetic only, even across DST.
 const DAY = 86400000;
+const defaultSearchSeconds = 5;
 export const day = iso => Date.parse(iso + 'T00:00:00Z') / DAY;
 export const date = n => new Date(n * DAY).toISOString().slice(0, 10);
 export const weekday = n => ((n + 3) % 7 + 7) % 7;
@@ -39,7 +40,7 @@ export function sample() {
   const names = ['Maya Patel', 'James Chen', 'Elena Rossi', 'Owen Brooks', 'Nora Kim', 'Sam Rivera'];
   return {
     version:1, demo:true, start, end, types:structuredClone(presets.nights.types),
-    minRest:2, sameRest:0, maximize:false,
+    minRest:2, sameRest:0, maximize:false, searchSeconds:defaultSearchSeconds,
     providers:names.map((name,i) => ({id:'p'+i, name, quotas:{}})),
     off:[
       {provider:'p4',start:'2027-01-05',end:'2027-01-06'},
@@ -64,6 +65,13 @@ export function mixedSample() {
 
 function check(ok, message) { if (!ok) throw new Error(message); }
 function integer(n,min,max) { return Number.isInteger(n) && n >= min && n <= max; }
+// Earlier version 1 projects used a fixed five-second search.
+export function searchBudget({searchSeconds = defaultSearchSeconds}) {
+  check(integer(searchSeconds,1,300), 'Enter a search limit of 1–300 whole seconds.');
+  const timeoutMs = searchSeconds * 1000;
+  return {seconds:searchSeconds, timeoutMs, watchdogMs:timeoutMs+3000};
+}
+
 function record(obj) { return obj && typeof obj === 'object' && !Array.isArray(obj); }
 function checkList(list, limit, description) {
   check(Array.isArray(list) && integer(list.length,1,limit), 'Use 1–'+limit+' '+description+'.');
@@ -182,6 +190,7 @@ export function deck(types, providers, cards) {
 
 export function validate(plan) {
   check(record(plan) && plan.version === 1, 'Choose a ScheduleShuffler project file (version 1).');
+  searchBudget(plan);
   const cards = buildCards(plan);
   const providers = checkList(plan.providers,40,'providers');
   const types = new Set(plan.types.map(t => t.id));

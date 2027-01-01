@@ -48,6 +48,12 @@ Provider totals show both **cards and nights**. Automatic sharing balances cards
 
 **Maximize time between shifts** makes the shortest break as long as possible, excluding approved pairs. The calendar reports the actual shortest break and, when applicable, the shortest break outside exceptions. If the solver finds a valid schedule but runs out of time while improving it, the app reports that the spacing might still improve.
 
+### Search time
+
+Use **Shift rules → Search limit (seconds)** to allow 1–300 whole seconds for a shuffle. The default is 5 seconds, including for older projects. You can also set the limit when creating a schedule. The setting is saved with the project. Changing just the limit keeps a completed calendar intact.
+
+If a search times out, try a longer limit or another shuffle. The solver stops early when it finishes. Select **Cancel** to stop the current attempt and keep your previous calendar. A **No solution** message means the solver found a conflict or exhausted the search. More time cannot resolve that result.
+
 ## Collect time off
 
 In the hosted app, select **Time off → Copy link**. The link contains only the period dates. Providers use it to prepare their own requests and send you the generated text or CSV. **Draft email** opens their mail application with a blank recipient. The coordinator imports the responses. There is no shared inbox or account system.

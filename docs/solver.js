@@ -1,6 +1,6 @@
 // One variable per card. A provider's domain is restricted by days off,
 // locks, remaining quotas and incompatible neighbors in the calendar.
-import {day, deck, exceptionKeys, pairKey} from './model.js'
+import {day, deck, exceptionKeys, pairKey, searchBudget} from './model.js'
 
 function prepare({cards, providers, types = [], off = [], locks = {}, sameRest = 0}) {
   const P = providers.length
@@ -140,6 +140,9 @@ function accountForLocks(model, waived, minRest, run) {
 // excessive simultaneous demand before branching, even with unlimited quotas.
 function conflicts({P, providers, slots, repeatDays, allowed}, rest) {
   const edges = slots.map(() => [])
+  // For each card, stop at the first later card it could coexist with.
+  // Later conflicts beyond that point still belong in the full graph.
+  const next = Int32Array.from(slots, (_, i) => i + 1)
   const full = []
   const largest = []
   const span = Math.max(...slots.map(c => c.last - c.first))
@@ -163,6 +166,7 @@ function conflicts({P, providers, slots, repeatDays, allowed}, rest) {
       }
       edges[i].push(j)
       edges[j].push(i)
+      if (next[j] === i) next[j]++
     }
     // Add repeated-type conflicts only if they also conflict with every
     // other card in this window. Each full window needs every provider.
@@ -184,7 +188,7 @@ function conflicts({P, providers, slots, repeatDays, allowed}, rest) {
     }
     if (team.length === active.length) full.push({cards:active, team:team.join(',')})
   }
-  return {edges, full, largest}
+  return {edges, full, largest, next}
 }
 
 // A provider can cover at most one card per conflict window. For example,
@@ -311,7 +315,7 @@ function tighten(model, {full, edges}) {
 
 // Depth-first search with reversible domain changes. Keeping a trail allows
 // undoing one decision without rebuilding counts or copying the calendar.
-function search(model, edges, run, restartAfter, pass) {
+function search(model, {edges, next}, run, restartAfter, pass) {
   const {P, providers, slots, groups, allowed, lower, upper} = model
   const N = slots.length
   // First try the smallest domain, breaking ties by date. Alternate
@@ -391,6 +395,49 @@ function search(model, edges, run, restartAfter, pass) {
     }
   }
 
+  // Count how many more cards each provider can fit, given the current
+  // choices. At i, skip to i+1 or take i and advance past the consecutive
+  // conflicts to next[i]. Ignoring conflicts beyond that first gap gives
+  // an upper bound. Every legal roster has a path through these choices.
+  const prefix = new Int32Array(N + 1)
+  const suffix = new Int32Array(N + 1)
+  function pruneBySpacing() {
+    for (let p = 0; p < P; p++) {
+      let need = 0
+      for (let k = p; k < lower.length; k += P) {
+        need += Math.max(0, lower[k] - assigned[k])
+      }
+      if (!need) continue
+      for (let i = N - 1; i >= 0; i--) {
+        suffix[i] = domain[i * P + p]
+          ? Math.max(suffix[i + 1], 1 + suffix[next[i]])
+          : suffix[i + 1]
+      }
+      if (suffix[0] < need) return false
+
+      prefix.fill(0)
+      let furthest = 0
+      for (let i = 0; i < N; i++) {
+        prefix[i + 1] = Math.max(prefix[i + 1], prefix[i])
+        if (!domain[i * P + p]) continue
+        const take = prefix[i] + 1
+        if (take + suffix[next[i]] < need) {
+          remove(i, p)
+          continue
+        }
+        // A card is mandatory only if skipping it would miss the quota
+        // AND no earlier placement could jump over it. Mixed lengths can
+        // make an earlier card reach further than the one just before i.
+        if (furthest <= i && prefix[i] + suffix[i + 1] < need) {
+          for (let q = 0; q < P; q++) if (q !== p) remove(i, q)
+        }
+        furthest = Math.max(furthest, next[i])
+        prefix[next[i]] = Math.max(prefix[next[i]], take)
+      }
+    }
+    return true
+  }
+
   let failure
   function choose() {
     // Upper and lower cardinality bounds, tightened by remaining domains.
@@ -431,17 +478,24 @@ function search(model, edges, run, restartAfter, pass) {
     return {i, choices:options.map(o => o.p), mark:trail.length}
   }
 
+  // Check the root once. A straight run of successful choices needs no
+  // further scans. After backtracking, maintain the bounds at each step.
+  let backtracking = pass > 0
   const limit = run.nodes + restartAfter
   while (true) {
     if (run.nodes >= limit) return {restart:true}
     if (performance.now() >= run.deadline) return {timeout:true}
-    const decision = choose()
+    const blocked = (backtracking || !stack.length) && !pruneBySpacing()
+    const decision = blocked ? null : choose()
     if (decision?.owner) return decision
     if (decision) stack.push(decision)
     else if (!stack.length && failure) return {error:failure}
     while (stack.length) {
       const {i, choices, mark} = stack.at(-1)
-      if (owner[i] !== -1) undo(i, mark)
+      if (owner[i] !== -1) {
+        backtracking = true
+        undo(i, mark)
+      }
       if (choices.length) {
         run.nodes++
         place(i, choices.shift())
@@ -479,7 +533,7 @@ function attempt(model, rest, run, probe = false) {
   for (let pass = 0; ; pass++) {
     if (probe && pass === passes) return {deferred:true}
     const budget = pass < passes ? model.slots.length * 2 + 100 : Infinity
-    const result = search(model, graph.edges, run, budget, pass)
+    const result = search(model, graph, run, budget, pass)
     if (!result.restart) return result
   }
 }
@@ -502,7 +556,7 @@ function summarize({slots, providers, lockedAssignments, lockedGap, lockDistance
  * sameRest counts days between starts of cards of the same type.
  * Maximize uses monotone feasibility search and preserves the best valid
  * solution on timeout. A null gap means no unwaived pair shares an owner. */
-export function solve(input, {timeoutMs = 5000, seed = 1} = {}) {
+export function solve(input, {timeoutMs = searchBudget(input).timeoutMs, seed = 1} = {}) {
   const run = {
     nodes: 0, deadline: performance.now() + timeoutMs,
     random() {
@@ -511,7 +565,7 @@ export function solve(input, {timeoutMs = 5000, seed = 1} = {}) {
     },
   }
   const fail = message => ({status:'infeasible', message, nodes:run.nodes, optimal:false, gap:null})
-  const timeout = () => ({status:'timeout', message:'Search timed out before finding a schedule. Try another shuffle or ease a constraint.', nodes:run.nodes, optimal:false, gap:null})
+  const timeout = () => ({status:'timeout', message:'Search timed out before finding a schedule. Try a longer search or shuffle again.', nodes:run.nodes, optimal:false, gap:null})
   let model = prepare(input)
   if (model.error) return fail(model.error)
   const span = model.slots.at(-1).first - model.slots[0].first

@@ -22,9 +22,10 @@ The references below identify the local source files that were reviewed. They ar
 1. [Generate the calendar](docs/model.js) from weekly or fortnightly starts, clipping blocks at the two boundaries. Apply custom ranges to selected shift types and keep the remaining portions as separate cards. Retain locks only on unchanged cards unless the coordinator confirms a transfer.
 2. Subtract exact quotas. For each remaining provider, the permitted count is the floor or ceiling of an equal share. Remove providers who are off, excluded by a lock, or have no quota.
 3. [Build the conflicts](docs/solver.js) from overlap, end-to-start rest and same-type spacing. For an approved exception, check the locked pairs separately and subtract their quota charges. Every free card must still respect every lock. Detect incompatible shifts with too few available providers. Full groups can force a repeating rotation. Partition each provider’s available cards into groups of mutually incompatible shifts. Their quota must fit at most one card per group.
-4. Try restricted cards first. Each choice removes incompatible options from neighboring cards and consumes a quota. A failed branch restores the changed entries from a log. A bounded series of alternative search orders helps on tight cases before exhaustive backtracking.
-5. If requested, tighten the minimum rest and search again. A larger minimum always restricts the set of possible schedules. Keep the best complete result and claim optimality only when a higher minimum has been ruled out.
-6. Recheck the returned assignments separately from the search. A five-second search limit and an eight-second worker watchdog keep the UI responsive. Expiration without a schedule means the answer is still unknown. It never establishes infeasibility.
+4. Check how many of the remaining cards each provider can still fit. A chronological pass considers skipping a card or taking it and advancing past the immediately following conflicts. A backward pass counts the best remaining capacity. Together they rule out choices that leave too few cards to fill a quota. Conflicts beyond the first compatible shift are ignored only for this upper bound. The full graph enforces them during assignment.
+5. Try restricted cards first. Each choice removes incompatible options from neighboring cards and consumes a quota. A failed branch restores the changed entries from a log. Recheck capacity as the search backtracks. A bounded series of alternative search orders helps on tight cases before exhaustive backtracking.
+6. If requested, tighten the minimum rest and search again. A larger minimum always restricts the set of possible schedules. Keep the best complete result and claim optimality only when a higher minimum has been ruled out.
+7. Recheck the returned assignments separately from the search. A worker runs the solver with the project's 1–300 second budget, defaulting to five seconds. The page allows three additional seconds for worker startup and delivery. Expiration without a schedule means the answer is still unknown. It never establishes infeasibility.
 
 ## Regression results
 
@@ -35,9 +36,9 @@ These are deterministic, seeded tests. A search node is one attempted assignment
 | Weeknight count mismatch | 208 nights plus 53 weekends | 0 | Infeasible |
 | Eight-provider fellowship year, unequal quotas | 261 nights plus 52 weekends | 939 | 4 |
 | Six-provider private-practice year, unequal quotas | 52 weeknight blocks plus 52 weekends | 104 | 14 |
-| Six-provider split year, six locked cards and two weeks off each | 105 | 336 | 14 |
+| Six-provider split year, six locked cards and two weeks off each | 105 | 327 | 14 |
 | Six-provider nightly year, two locks and two weeks off each | 365 | 730 | 4 |
 
 The first two successful cases reproduce the old workload distributions and spacing, without real vacation dates, holiday assignments or the fellowship Sunday cap. The last two use fictional requests. These tests establish results for the specified inputs. More constrained calendars can still reach the deadline.
 
-Run `node --test` to reproduce the [calendar and quota cases](tests/model.test.js), [mixed blocks](tests/blocks.test.js), [spacing exceptions](tests/exception-solver.test.js), [annual benchmarks](tests/solver.test.js), [request and export checks](tests/exchange.test.js) and [1,000 seeded comparisons against exhaustive enumeration](tests/oracle.test.js).
+Run `node --test` to reproduce the [calendar and quota cases](tests/model.test.js), [mixed blocks](tests/blocks.test.js), [spacing exceptions](tests/exception-solver.test.js), [annual benchmarks](tests/solver.test.js), [request and export checks](tests/exchange.test.js), [100 searches of a tight rotation](tests/spacing.test.js), [worker time limits](tests/time-budget.test.js) and [1,000 seeded comparisons against exhaustive enumeration](tests/oracle.test.js).

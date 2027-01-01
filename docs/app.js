@@ -1,4 +1,4 @@
-import {buildCards, validate, sample, mixedSample, deck, audit, presets, date, day, days, weekday, conflict, overlaps, pairKey} from './model.js';
+import {buildCards, validate, sample, mixedSample, deck, audit, presets, date, day, days, weekday, conflict, overlaps, pairKey, searchBudget} from './model.js';
 import {parseRequests, scheduleCSV, scheduleICS} from './exchange.js';
 import {icon} from './icons.js';
 
@@ -74,8 +74,12 @@ function shuffle(example=false) {
   problem();
   const invalid = totals.find(t=>t.error);
   if (invalid) return problem(invalid.error);
+  const {seconds,watchdogMs} = searchBudget(plan);
   const worker = new Worker(new URL('./worker.js',import.meta.url),{type:'module'});
-  job = {worker,timer:setTimeout(()=>finish({message:'Search stopped after 8 seconds. Try again or adjust the rules.'}),8000)};
+  const timer = setTimeout(()=>finish({
+    message:`The solver did not respond within ${watchdogMs/1000} seconds. Try another shuffle.`
+  }),watchdogMs);
+  job = {worker,timer,seconds};
   render();
   function finish(result) {
     if (job?.worker !== worker) return;
@@ -86,9 +90,12 @@ function shuffle(example=false) {
         if (!example && Object.keys(plan.assignments).length) remember();
         plan = {...plan,assignments:result.assignments};
         saveSession();
-        lastStatus = plan.maximize ? (result.optimal ? 'Best possible spacing' : 'Time limit reached, spacing may improve') : '';
+        lastStatus = plan.maximize ? (result.optimal ? 'Best possible spacing' : `${seconds}-second limit reached, spacing may improve`) : '';
         if (!example) toast([result.message,gap == null?'':plural(gap,'night')+' off or more'+(plan.exceptions?.length?' outside exceptions':'')+'.'].join(' '));
       } catch (err) { problem('Schedule failed verification. '+err.message); }
+    } else if (result.status === 'timeout') {
+      const retry = seconds < 300 ? 'Try a longer search in Shift rules or shuffle again.' : 'Try another shuffle or review your rules.';
+      problem(`Search timed out after ${plural(seconds,'second')} without finding a complete schedule. ${retry}`);
     } else {
       problem((result.status==='infeasible'?'No solution. ':'')+result.message);
     }
@@ -164,7 +171,7 @@ function render() {
   const uncovered = day(plan.end)-day(plan.start)+1 -
     new Set(cards.flatMap(c=>Array.from({length:day(c.end)-day(c.start)+1},(_,i)=>day(c.start)+i))).size;
   $('#coverage').innerHTML=`<strong class="row ${filled?'good':''}">${icon(filled?'complete':'clock')}
-    ${job?'Finding a schedule…':filled?filled+' of '+cards.length+' cards assigned':'Draft · '+plural(cards.length,'card')}</strong>
+    ${job?'Finding a schedule… up to '+plural(job.seconds,'second'):filled?filled+' of '+cards.length+' cards assigned':'Draft · '+plural(cards.length,'card')}</strong>
     <span class="row">${icon('lock')}${pins} locked</span>
     ${!filled||shortest==null?'':`<span class="row">${icon('moon')}${plural(shortest,'night')} off at minimum${waived && gap!=null?' · '+gap+' excluding exceptions':''}</span>`}
     ${waived||pairs.length?`<button class="link warning" data-action="exceptions">${plural(waived,'exception')}${pairs.length>waived?' · '+(pairs.length-waived)+' to review':''}</button>`:''}
@@ -232,7 +239,9 @@ function options(selected='',list=plan.providers) {
 const presetOptions = Object.entries(presets).map(([id,p])=>`<option value="${id}">${p.name}</option>`).join('');
 const dates = base => `<div class="fields">${dateInput('start','First night',base.start)}${dateInput('end','Last night',base.end)}</div>`;
 const restFields = base => `<div class="fields"><label id="min">Minimum nights off${numberInput('Minimum nights off',base.minRest)}</label>
-    <label class="switch"><input type="checkbox" id="max" ${base.maximize?'checked':''}>Maximize time between shifts</label></div>`;
+    <label class="switch"><input type="checkbox" id="max" ${base.maximize?'checked':''}>Maximize time between shifts</label></div>
+    <div class="fields"><label>Search limit (seconds)<input type="number" id="searchSeconds" min="1" max="300" step="1" value="${searchBudget(base).seconds}" aria-describedby="searchHelp" required></label>
+    <p class="muted" id="searchHelp">Allow 1–300 seconds per shuffle. You can cancel at any time.</p></div>`;
 const rules = () => ({start:$('#start').value,end:$('#end').value,minRest:$('#min input').valueAsNumber,maximize:$('#max').checked});
 function newPlan() {
   const now = new Date();
@@ -246,7 +255,7 @@ function newPlan() {
   'Create & shuffle',()=>{
     const providers=$('#names').value.split('\n').map(s=>s.trim()).filter(Boolean).map(name=>({name,id:uid(),quotas:{}}));
     const types=structuredClone(presets[$('#pattern').value].types);
-    setPlan({...rules(),providers,types,version:1,off:[],locks:{},assignments:{},sameRest:0},{reset:true,solve:true});
+    setPlan({...rules(),searchSeconds:$('#searchSeconds').valueAsNumber,providers,types,version:1,off:[],locks:{},assignments:{},sameRest:0},{reset:true,solve:true});
   });
   function preview() {
     try {
@@ -282,8 +291,14 @@ function setup() {
     <label id="same">Repeat after (all types, days)${numberInput('Repeat after (all types)',plan.sameRest)}</label>
     <p class="muted">Rest counts full nights between blocks. “Repeat after” sets days between starts of the same type. The larger of the general and per-type values applies. Use 0 for no extra spacing.</p>`,
   'Apply rules',()=>{
-    const types = readTypes(), blocks=usableBlocks(types);
-    const updated = buildCards({...rules(),types,blocks});
+    const settings = readSettings(), searchSeconds = $('#searchSeconds').valueAsNumber;
+    // Compare what the form displayed, since it normalizes imported type fields.
+    // Changing only the time limit leaves a completed Maximize search intact.
+    if (Object.keys(plan.assignments).length && JSON.stringify(settings) === originalSettings) {
+      return setPlan({...plan,searchSeconds,demo:false});
+    }
+    const {types} = settings, blocks=usableBlocks(types);
+    const updated = buildCards({...settings,blocks});
     const locks = retainedLocks(updated);
     let removed = 0;
     const providers = plan.providers.map(p=>{
@@ -297,8 +312,11 @@ function setup() {
     const count=Object.keys(plan.locks).length-Object.keys(locks).length;
     const lost=(plan.blocks?.length||0)-blocks.length;
     if ((removed || count || lost) && !confirm(`Changing the pattern removes ${plural(lost,'custom block')}, ${plural(count,'lock')} (and related exceptions) and ${plural(removed,'fixed quota')}. Continue?`)) return;
-    edit({...rules(),types,locks,providers,blocks,sameRest:$('#same input').valueAsNumber});
+    edit({...settings,searchSeconds,locks,providers,blocks});
   },true);
+  function readSettings() {
+    return {...rules(),types:readTypes(),sameRest:$('#same input').valueAsNumber};
+  }
   function usableBlocks(types) {
     const {start,end}=rules();
     return (plan.blocks||[]).filter(b=>b.start>=start && b.end<=end && types.some(t=>t.id===b.type) &&
@@ -357,6 +375,7 @@ function setup() {
     preview();
   }
   loadTypes();
+  const originalSettings = JSON.stringify(readSettings());
   $('#pattern').onchange=loadTypes;
   $('[data-action="add-type"]').onclick=()=>{
     addType({id:uid(),name:'',span:1,sameRest:0,starts:[]});
@@ -678,7 +697,8 @@ function help() {
     <p>Choose the alternating pattern or turn on Two-week pattern in Shift rules to set starts in weeks A and B. Use Add block for a one-time run of 1–14 nights. Choose which recurring shifts it replaces and which type gets the card. Select any night in a custom block to edit or remove it.</p>
     <p>Two separate locked shifts can have a spacing exception. Select the provider, check the exact pair and approve. Review these under Shift deck → Lock exceptions. Unlocking either shift clears the exception. Maximize skips approved pairs.</p>
     <h3>Shuffle and review</h3>
-    <p>Changes that invalidate a schedule trigger a new shuffle. The solver checks every card against time off, locks, quotas, and spacing. Each search runs for up to five seconds. With Maximize on it tries to make the shortest break as long as possible.</p>
+    <p>Changes that invalidate a schedule trigger a new shuffle. The solver checks every card against time off, locks, quotas, and spacing. With Maximize on it tries to make the shortest break as long as possible.</p>
+    <p>This project allows up to ${plural(searchBudget(plan).seconds,'second')} per shuffle. Set 1–300 seconds in Shift rules. The default is 5 seconds. You can cancel a search at any time. If time runs out, another shuffle may still find a schedule.</p>
     <p>Only configured shifts are covered. Check handoffs at both ends of the period, particularly partial blocks. This planner works in call nights, without clock times.</p>
     <h3>Keep a copy</h3>
     <p>The schedule stays in this tab. File → Save project includes all requests and locks. Exports include assignments only. Keep downloaded files private and avoid patient information.</p>
